@@ -1,0 +1,333 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="theme-color" content="#050505">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="美食塔">
+<title>美食塔 · 夜航</title>
+<link rel="apple-touch-icon" href="foodtower-192.png">
+<link rel="icon" type="image/png" href="foodtower-192.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%23ffd0e2'/%3E%3Cstop offset='1' stop-color='%23ff6f9f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='8' y='8' width='84' height='84' rx='26' fill='url(%23g)'/%3E%3Ccircle cx='36' cy='44' r='7' fill='%23452e58'/%3E%3Ccircle cx='64' cy='44' r='7' fill='%23452e58'/%3E%3Cpath d='M36 63 Q50 76 64 63' stroke='%23452e58' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css?v=20261210z">
+<link rel="stylesheet" href="night.css?v=20261210z">
+</head>
+<body>
+  <div class="world" aria-hidden="true">
+    <span class="world-blob blob-peach"></span>
+    <span class="world-blob blob-lilac"></span>
+    <span class="world-blob blob-mint"></span>
+    <span class="world-blob blob-butter"></span>
+    <span class="world-jelly jelly-a"></span>
+    <span class="world-jelly jelly-b"></span>
+    <span class="world-jelly jelly-c"></span>
+    <span class="world-spark spark-a">✦</span>
+    <span class="world-spark spark-b">✦</span>
+    <span class="world-spark spark-c">✧</span>
+    <span class="world-spark spark-d">✦</span>
+  </div>
+
+  <div class="stage-wrap" id="stageWrap">
+    <div class="stage" id="stage">
+      <main class="game-card" id="gameCard">
+        <header class="hud">
+          <div class="stats" aria-label="游戏数据">
+            <div class="stat">
+              <span>分数</span>
+              <strong id="scoreValue">0</strong>
+            </div>
+            <div class="stat">
+              <span>关卡</span>
+              <strong id="levelValue">1</strong>
+            </div>
+            <div class="stat">
+              <span>剩余</span>
+              <strong id="remainingValue">90</strong>
+            </div>
+          </div>
+
+          <div class="hud-actions">
+            <button class="icon-btn sound-btn" id="soundBtn" type="button" aria-label="关闭声音" title="声音与音乐">
+              <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.2L12 18V6L7.2 9.5H4Z" fill="currentColor"/><path d="M15.2 8.4a5.2 5.2 0 0 1 0 7.2M17.8 5.8a8.8 8.8 0 0 1 0 12.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.2L12 18V6L7.2 9.5H4Z" fill="currentColor"/><path d="m15.2 9.2 5.2 5.2m0-5.2-5.2 5.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+            <button class="icon-btn planet-btn" id="planetBtn" type="button" aria-label="行星与商店" title="行星">
+              <span class="planet-glyph" aria-hidden="true">◉</span>
+            </button>
+            <button class="pill-btn" id="galleryBtn" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              图鉴 <b>180</b>
+            </button>
+          </div>
+        </header>
+
+        <section class="board-shell" aria-label="图案叠叠塔">
+          <div class="board-meta">
+            <span class="board-label"><i class="live-dot"></i><em id="boardModeLabel">经典</em> · 顶层 <b id="topCount">0</b></span>
+            <span class="board-tip" id="boardTip">随机叠塔 · 三个同款</span>
+          </div>
+          <div class="board" id="board">
+            <div class="board-aura" aria-hidden="true"></div>
+            <div class="board-dots" aria-hidden="true"></div>
+            <div class="tiles" id="tiles"></div>
+            <div class="combo-badge" id="comboBadge" aria-live="polite">连击 ×2</div>
+            <div class="board-clear-flash" id="boardClearFlash" aria-hidden="true"></div>
+          </div>
+        </section>
+
+        <section class="tray-shell" id="trayShell" aria-label="图案收集盘">
+          <div class="tray-head">
+            <div class="tray-title">
+              <span class="tray-jar" aria-hidden="true">
+                <i></i><i></i><i></i>
+              </span>
+              <strong>收集口袋</strong>
+              <span class="tray-count" id="trayCount">0 / 7</span>
+            </div>
+            <div class="tray-tools">
+              <button class="tool" id="undoBtn" type="button" title="撤回上一步">
+                <span class="tool-icon">↩</span>撤回<b id="undoCount">3</b>
+              </button>
+              <button class="tool" id="shuffleBtn" type="button" title="重新排列剩余图案">
+                <span class="tool-icon">⤨</span>洗牌<b id="shuffleCount">1</b>
+              </button>
+              <button class="tool" id="peekBtn" type="button" title="短暂透视所有下层图案" hidden>
+                <span class="tool-icon">◎</span>透视<b id="peekCount">0</b>
+              </button>
+            </div>
+          </div>
+          <div class="tray" id="tray">
+            <div class="tray-slots" id="traySlots" aria-hidden="true"></div>
+            <div class="tray-items" id="trayItems"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="fx-layer" id="fxLayer" aria-hidden="true"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- 开始页 -->
+  <div class="overlay start-overlay" id="startOverlay">
+    <div class="boot-glow" aria-hidden="true"></div>
+    <div class="boot-stars" aria-hidden="true"></div>
+
+    <div class="boot-screen" id="bootScreen">
+      <div class="boot-top">
+        <span class="boot-kicker">FOOD TOWER / AFTER DARK</span>
+        <button class="boot-sound" id="bootSoundBtn" type="button" aria-label="关闭声音" title="声音与音乐">
+          <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.2L12 18V6L7.2 9.5H4Z" fill="currentColor"/><path d="M15.2 8.4a5.2 5.2 0 0 1 0 7.2M17.8 5.8a8.8 8.8 0 0 1 0 12.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.2L12 18V6L7.2 9.5H4Z" fill="currentColor"/><path d="m15.2 9.2 5.2 5.2m0-5.2-5.2 5.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <div class="boot-hero">
+        <!-- Opening layout language inspired by MangXing; independently implemented. -->
+        <h1 class="boot-title-row" id="bootTitleRow" aria-label="美食塔">
+          <span class="boot-word" aria-hidden="true">
+            <span class="boot-char" style="--i:0">美</span><span class="boot-char" style="--i:1">食</span><span class="boot-char" style="--i:2">塔</span>
+          </span>
+          <span class="planet-wrap" aria-hidden="true">
+            <span class="planet-halo"></span>
+            <span class="planet-ring"></span>
+            <canvas class="planet-canvas" id="planetCanvas" width="96" height="96"></canvas>
+          </span>
+        </h1>
+      </div>
+
+      <div class="boot-actions">
+        <button class="boot-btn boot-btn-main" id="startBtn" type="button">
+          <span>开始爬塔</span><i>↗</i>
+        </button>
+        <button class="boot-btn boot-btn-ghost" id="bootGalleryBtn" type="button">
+          <span>图案图鉴</span><b>180</b>
+        </button>
+        <button class="boot-btn boot-btn-ghost" id="bootPlanetBtn" type="button">
+          <span>行星</span><b>◉</b>
+        </button>
+      </div>
+
+      <div class="boot-foot">
+        <span id="startBest">最高分 0</span>
+        <span>轻点一下，喂饱今晚的星星。</span>
+      </div>
+    </div>
+
+    <div class="start-strip" id="startStrip" aria-hidden="true"></div>
+  </div>
+
+  <!-- 第一关 · 打字机序章 -->
+  <div class="intro-overlay" id="introOverlay" role="dialog" aria-modal="true" aria-labelledby="introTitle" hidden>
+    <div class="intro-stars" aria-hidden="true"></div>
+    <div class="intro-top">
+      <span class="intro-level">LEVEL 01 / 美食塔</span>
+      <button class="intro-skip" id="skipIntro" type="button">跳过 SKIP</button>
+    </div>
+    <div class="intro-stage">
+      <div class="intro-index" aria-hidden="true">01</div>
+      <p class="intro-kicker">FOOD TOWER</p>
+      <h2 class="intro-title" id="introTitle">美食塔</h2>
+      <div class="intro-rule" aria-hidden="true"></div>
+      <p class="intro-text" id="introText"></p>
+      <span class="intro-arrow" id="introArrow" aria-hidden="true">▼</span>
+      <button class="boot-btn intro-enter" id="introEnter" type="button" hidden>
+        <span>进入第 1 关</span><i>→</i>
+      </button>
+    </div>
+    <div class="intro-foot">
+      <span>点击继续</span>
+      <span id="introCounter">1 / 3</span>
+    </div>
+  </div>
+
+  <!-- 纸张圆幕转场 -->
+  <div class="wipe-layer" id="wipeLayer" hidden aria-hidden="true">
+    <canvas class="wipe-canvas" id="wipeCanvas"></canvas>
+    <div class="wipe-circle" id="wipeCircle"></div>
+  </div>
+
+  <!-- 图鉴 -->
+  <div class="overlay gallery-overlay" id="galleryOverlay" hidden>
+    <div class="gallery-panel" role="dialog" aria-modal="true" aria-labelledby="galleryTitle">
+      <div class="gallery-head">
+        <div>
+          <p class="eyebrow">180 ICONS</p>
+          <h2 id="galleryTitle">图案图鉴</h2>
+        </div>
+        <button class="icon-btn close-btn" id="galleryClose" type="button" aria-label="关闭图鉴">×</button>
+      </div>
+      <p class="gallery-sub">180 枚图案随机叠进塔里。本关登场的图案，会亮起一颗小星星。</p>
+      <div class="gallery-grid" id="galleryGrid"></div>
+    </div>
+  </div>
+
+  <!-- 关卡结束 / 失败 -->
+  <div class="overlay result-overlay" id="resultOverlay" hidden>
+    <div class="result-panel" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
+      <div class="mascot mascot-result" id="resultMascot" aria-hidden="true">
+        <span class="mascot-arm arm-l"></span>
+        <span class="mascot-arm arm-r"></span>
+        <span class="mascot-body">
+          <i class="mascot-eye eye-l"></i>
+          <i class="mascot-eye eye-r"></i>
+          <i class="mascot-mouth"></i>
+          <i class="mascot-blush blush-l"></i>
+          <i class="mascot-blush blush-r"></i>
+        </span>
+        <span class="mascot-shadow"></span>
+      </div>
+      <p class="eyebrow" id="resultKicker">LEVEL CLEAR</p>
+      <h2 id="resultTitle">整塔清空！</h2>
+      <p class="result-sub" id="resultSub">收集盘也空空的，太弹了。</p>
+      <div class="result-stats">
+        <div><span>本关得分</span><b id="resultScore">0</b></div>
+        <div><span>最高分</span><b id="resultBest">0</b></div>
+        <div><span>连击</span><b id="resultCombo">0</b></div>
+      </div>
+      <p class="result-yield" id="resultYield" hidden></p>
+      <div class="result-actions">
+        <button class="btn btn-primary" id="resultPrimary" type="button">继续叠塔 <i>→</i></button>
+        <button class="btn btn-ghost" id="resultSecondary" type="button">回主菜单</button>
+      </div>
+      <button class="result-planet-link" id="resultPlanetBtn" type="button">行星与商店 ◉</button>
+    </div>
+  </div>
+
+  <!-- 星球酒馆：Codex 的中央星球 / 左强化 / 下遗物布局 -->
+  <div class="overlay planet-overlay" id="planetOverlay" hidden>
+    <section class="planet-panel" role="dialog" aria-modal="true" aria-labelledby="planetTitle">
+      <header class="planet-top">
+        <div class="planet-heading">
+          <h2 id="planetTitle">星球酒馆</h2>
+          <p>PLANET / PERMANENT GROWTH</p>
+        </div>
+        <div class="planet-wallet">
+          <span>星尘</span>
+          <b>✦ <em id="stardustValue">0</em></b>
+        </div>
+        <button class="planet-close" id="planetClose" type="button" aria-label="关闭星球酒馆">×</button>
+      </header>
+
+      <div class="planet-main">
+        <aside class="planet-upgrades">
+          <h3>永久强化</h3>
+          <button class="planet-upgrade" data-upgrade="tray" type="button">
+            <span class="planet-upgrade-icon">⊞</span>
+            <span class="planet-upgrade-name">弹性口袋<small>永久多 1 格收集盘</small></span>
+            <span class="planet-upgrade-meta"><i>0 / 2</i><em>✦ 160</em></span>
+          </button>
+          <button class="planet-upgrade" data-upgrade="undo" type="button">
+            <span class="planet-upgrade-icon">↶</span>
+            <span class="planet-upgrade-name">时光糖罐<small>每局多 1 次撤回</small></span>
+            <span class="planet-upgrade-meta"><i>0 / 2</i><em>✦ 140</em></span>
+          </button>
+          <button class="planet-upgrade" data-upgrade="lens" type="button">
+            <span class="planet-upgrade-icon">◉</span>
+            <span class="planet-upgrade-name">广角镜片<small>探照半径永久 +12</small></span>
+            <span class="planet-upgrade-meta"><i>0 / 2</i><em>✦ 220</em></span>
+          </button>
+        </aside>
+
+        <div class="planet-center">
+          <p class="planet-stage-label" id="planetStageLabel">01 / 05</p>
+          <div class="planet-canvas-wrap">
+            <canvas id="metaPlanet" width="144" height="144" aria-hidden="true"></canvas>
+          </div>
+          <h3 id="planetName">初生星核</h3>
+          <div class="planet-progress" id="planetProgress"></div>
+          <button class="planet-evolve" id="growBtn" type="button">进化　✦ 160</button>
+        </div>
+
+        <aside class="planet-right">
+          <button class="planet-draw" id="drawRelicBtn" type="button">抽取遗物　✦ 90</button>
+          <p id="planetDesc">在黑暗里凝成的第一颗星。收集星尘，让地壳逐渐稳定。</p>
+          <p class="planet-output" id="planetOutput">产出加成 +0%</p>
+        </aside>
+      </div>
+
+      <div class="planet-relics">
+        <div class="planet-relic-head">
+          <span id="relicTitle">遗物 · 已装备 0 / 3</span>
+          <span id="relicPage">1 / 2</span>
+        </div>
+        <div class="planet-relic-row">
+          <button class="relic-arrow" id="relicPrev" type="button" aria-label="上一页遗物">‹</button>
+          <div class="relic-slots" id="relicShelf"></div>
+          <button class="relic-arrow" id="relicNext" type="button" aria-label="下一页遗物">›</button>
+        </div>
+        <p id="relicTip">点击遗物装备或卸下，最多带上 3 件。</p>
+      </div>
+
+      <div class="planet-note" id="planetNote" hidden></div>
+    </section>
+  </div>
+
+  <script src="game.js?v=20261210z"></script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,27 @@
+{
+  "name": "美食塔 · 夜航",
+  "short_name": "美食塔",
+  "description": "黑白美食图案的叠塔三消：拆掉美食塔，把味道喂给一颗饥饿的小行星。",
+  "lang": "zh-CN",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#050505",
+  "theme_color": "#050505",
+  "icons": [
+    {
+      "src": "foodtower-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "foodtower-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
+
