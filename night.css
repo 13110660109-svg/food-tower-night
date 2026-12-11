@@ -24,12 +24,13 @@ body { color:var(--night-text); background:var(--night); font-family:"Microsoft 
 .hud .icon-btn svg,.hud .pill-btn svg { color:inherit; }
 .hud .icon-btn:hover,.hud .pill-btn:hover,.gallery-panel .close-btn:hover { background:#1b1d22; box-shadow:none; transform:translateY(-2px); color:white; }
 .hud .icon-btn:active,.hud .pill-btn:active { transform:scale(.9); }
-.stats { grid-area:stats; display:grid; grid-template-columns:1.35fr 1fr 1fr; gap:12px; width:100%; margin:0; }
+.stats { grid-area:stats; display:grid; grid-template-columns:1.15fr 1fr 1fr 1fr; gap:12px; width:100%; margin:0; }
 .stat { align-items:flex-start; text-align:left; min-width:0; padding:0; gap:8px; border:0; border-radius:0; background:transparent; box-shadow:none; }
 .stat span { color:#8b8e96; font-weight:500; font-size:10px; letter-spacing:1px; }
 .stat strong { color:#f3f1e9; font-size:30px; font-weight:600; letter-spacing:-1px; }
 .stat:first-child strong { font-size:38px; line-height:.86; }
 .stat:nth-child(2) { align-items:center; }
+.stat:nth-child(3) { align-items:center; }
 .stat:last-child { align-items:flex-end; }
 .board-meta { height:30px; padding:0 4px 8px; color:#787b84; font-size:10px; font-weight:500; }
 .board-label { color:#aeb1b8; gap:8px; }
@@ -163,11 +164,12 @@ body.is-night .tile.is-scanned .tile-body { animation:scanReveal .55s both; }
   .hud .pill-btn { padding:0 5px; font-size:10px; }
   .hud .pill-btn svg,.hud .pill-btn b { display:none; }
   .hud .icon-btn { width:42px; }
-  .stats { gap:10px; }
+  .stats { gap:7px; }
   .stat { padding:0; box-shadow:none; }
-  .stat span { font-size:9px; }
-  .stat strong { font-size:27px; }
-  .stat:first-child strong { font-size:34px; }
+  .stat span { font-size:9px; letter-spacing:.5px; }
+  .stat strong { font-size:22px; letter-spacing:-.5px; }
+  .stat:first-child strong { font-size:26px; }
+  .stat:nth-child(4) { align-items:flex-end; }
   .board,body.is-night .board { width:100%; height:auto; aspect-ratio:668 / 450; border:0; border-radius:0; box-shadow:none; }
   .board-meta { height:28px; padding:0 1px 8px; font-size:9px; }
   .night-toolbar { gap:7px; min-height:54px; padding-bottom:16px; }
@@ -181,7 +183,7 @@ body.is-night .tile.is-scanned .tile-body { animation:scanReveal .55s both; }
   .tray-count { font-size:9px; }
   .game-card .tool { padding:0 7px; font-size:10px; gap:4px; }
   .tray-tools { gap:1px; }
-  .tray { --slot:min(48px,calc((100vw - 76px) / 7)); --gap:6px; height:calc(var(--slot) + 8px); }
+  .tray { --slot:min(48px,calc((100vw - 76px) / var(--tray-size,7))); --gap:6px; height:calc(var(--slot) + 8px); }
   .game-card .tray-slot,.game-card .tray-item-body,.game-card .tray-item.is-dark .tray-item-body { border-radius:11px; }
   .run-perks { margin-top:18px; font-size:9px; min-height:25px; gap:5px; }
   .run-perks .perk-chip { padding:5px 9px; }
@@ -249,3 +251,360 @@ body.is-cursor-light .tile.is-blocked .tile-icon { opacity:.22; }
 .spotlight-halo { position:absolute; inset:0; z-index:0; pointer-events:none; opacity:var(--spot-active,0); background:radial-gradient(circle var(--spot-radius,125px) at var(--spot-x,334px) var(--spot-y,225px),#e7e4d30b 0%,#e7e4d305 45%,transparent 100%); transition:opacity .35s; }
 .perk-select { color:#c6c6bd; font-size:10px; margin-top:auto; display:flex; width:100%; justify-content:space-between; padding-top:14px; }
 .perk-select i { font-size:18px; font-style:normal; }
+
+/* ---------- 存档 ---------- */
+.planet-save {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 13px;
+  border: 1.5px solid rgba(243, 241, 233, 0.34);
+  border-radius: 7px;
+  background: transparent;
+  color: #cfccc2;
+  font-family: var(--font-body, "Microsoft YaHei UI", sans-serif);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+.planet-save:hover { background: #f3f1e9; border-color: #f3f1e9; color: #0b0b0b; }
+.planet-save:active { transform: translateY(1px); }
+
+.boot-save {
+  margin: 0;
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 5px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.42);
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+.boot-save:hover { color: rgba(255, 255, 255, 0.9); border-color: rgba(255, 255, 255, 0.6); }
+
+.save-overlay { z-index: 1600; }
+
+.save-panel {
+  position: relative;
+  width: 520px;
+  max-width: 94vw;
+  max-height: 90vh;
+  overflow: auto;
+  padding: 22px 26px 24px;
+  border: 2px solid #f3f0e7;
+  border-radius: 8px;
+  background: #000;
+  box-shadow: 8px 8px 0 rgba(255, 255, 255, 0.14);
+  color: #f3f0e7;
+}
+.save-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.save-head h2 { margin: 4px 0 0; font-size: 30px; line-height: 1.1; font-weight: 900; letter-spacing: -0.5px; }
+.save-head .eyebrow { color: #8d897f; }
+.save-panel .close-btn { background: #111; border-color: #f3f0e7; color: #f7f4ec; box-shadow: 2px 3px 0 rgba(255, 255, 255, 0.14); }
+
+.save-status {
+  margin: 12px 0 0;
+  padding: 9px 12px;
+  border: 1px dashed rgba(243, 240, 231, 0.32);
+  border-radius: 6px;
+  color: #cfccc2;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.save-stats { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; margin-top: 12px; }
+.save-stats div { padding: 9px 11px; border: 1px solid rgba(243, 240, 231, 0.22); border-radius: 6px; }
+.save-stats span { display: block; color: #8d897f; font-size: 9px; letter-spacing: 1.5px; }
+.save-stats b { display: block; margin-top: 4px; font-family: var(--font-num); font-size: 15px; font-weight: 700; }
+
+.save-label { display: block; margin: 16px 0 6px; color: #8d897f; font-size: 10px; letter-spacing: 1.2px; }
+
+.save-code {
+  width: 100%;
+  height: 108px;
+  padding: 9px 10px;
+  border: 1px solid rgba(243, 240, 231, 0.28);
+  border-radius: 6px;
+  background: #0b0b0b;
+  color: #d9d5c9;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.5;
+  word-break: break-all;
+  resize: vertical;
+}
+.save-code:focus { outline: none; border-color: #f3f0e7; }
+
+.save-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.save-actions .btn { min-height: 38px; padding: 0 14px; font-size: 12.5px; border-radius: 7px; }
+.save-actions .save-danger { color: #ff8a8a; border-color: rgba(255, 138, 138, 0.5); }
+.save-actions .save-danger:hover { background: #ff8a8a; color: #0b0b0b; }
+
+.save-hint { margin: 12px 0 0; color: #7d7a72; font-size: 10px; line-height: 1.6; }
+
+@media (max-width: 700px) {
+  .save-panel { padding: 18px 16px 20px; }
+  .save-stats { grid-template-columns: 1fr 1fr; }
+  .save-actions .btn { flex: 1 1 44%; }
+  .planet-save { height: 28px; padding: 0 10px; font-size: 11px; top: 2px; }
+
+  /* 星尘别压在标题上：手机上把钱包挪到标题下面一行 */
+  .planet-top { flex-direction: column; align-items: center; min-height: 92px; }
+  .planet-heading h2 { font-size: 28px; }
+  .planet-wallet {
+    position: static;
+    right: auto;
+    top: auto;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 7px;
+    padding: 0;
+    text-align: center;
+  }
+  .planet-wallet > span { display: inline; margin: 0; }
+  .planet-wallet b { display: inline; margin: 0; font-size: 18px; }
+}
+
+/* ---------- 金币 / 复活 ---------- */
+.stat-coin { min-width: 68px; }
+.stat-coin strong { font-size: 20px; }
+
+.planet-coins { display: block; margin-top: 2px; color: #8b8b8b; font-family: var(--font-num); font-size: 12px; letter-spacing: 0.5px; }
+.planet-coins em { font-style: normal; color: #d9d5c9; }
+
+.tool.is-coin-buy { border-style: dashed; }
+.tool.is-coin-buy b { opacity: 0.55; }
+
+.result-revive {
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 11px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  border: 2px dashed #f3f0e7;
+  border-radius: 10px;
+  background: transparent;
+  color: #f3f0e7;
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+}
+.result-revive[hidden] { display: none; }
+.result-revive small { font-size: 10px; font-weight: 600; letter-spacing: 0.4px; color: #9c988e; }
+.result-revive:hover:not(:disabled) { background: #f3f0e7; color: #0b0b0b; }
+.result-revive:hover:not(:disabled) small { color: #5d5a53; }
+.result-revive:disabled { opacity: 0.45; cursor: not-allowed; }
+
+@media (max-width: 700px) {
+  .result-revive { font-size: 14px; padding: 9px 12px; }
+  .planet-coins { display: inline; margin: 0 0 0 4px; font-size: 12px; }
+}
+
+/* ---------- 简单模式：下层牌透得出来，但压暗、保留堆叠 ---------- */
+body.is-easy .game-card .tile.is-blocked:not(.is-hover-ghost):not(.is-peek-ghost) .tile-body {
+  background: #101010 !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  outline: 0 !important;
+  box-shadow: 0 3px 0 #000, 0 6px 10px #0007 !important;
+  opacity: 1 !important;
+}
+body.is-easy .game-card .tile.is-blocked:not(.is-hover-ghost):not(.is-peek-ghost) .tile-icon {
+  opacity: 0.5 !important;
+  filter: none !important;
+  visibility: visible !important;
+}
+body.is-easy .game-card .tile.is-blocked .tile-icon .icon-img {
+  filter: brightness(0) invert(0.84) !important;
+}
+/* 顶层牌保持高亮，只留下「能点 / 只能看」的层次差 */
+body.is-easy .game-card .tile.is-free:not(.is-blocked) .tile-body {
+  box-shadow: 0 0 18px rgba(247, 242, 218, 0.1) !important;
+}
+
+/* ---------- 夜航：卡背要看得见，光灭后也知道点哪 8 张 ---------- */
+body.is-night .tile.is-unlit:not(.is-echo) .tile-body {
+  opacity: 1 !important;
+  visibility: visible !important;
+  background: #0f1114 !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  outline: 0 !important;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.5) !important;
+}
+body.is-night .tile.is-unlit:not(.is-echo) .tile-icon,
+body.is-night .tile.is-unlit:not(.is-echo) .tile-mystery,
+body.is-night .tile.is-unlit:not(.is-echo) .tile-beam {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+/* 本轮要点的 8 张：卡背更亮一点、有实线边 */
+body.is-night .tile.is-round.is-unlit .tile-body {
+  background: #262a31 !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.5) !important;
+  outline: 0 !important;
+  box-shadow: 0 4px 0 #0a0b0d, 0 8px 16px rgba(0, 0, 0, 0.5) !important;
+}
+/* 亮着的时候：白边 + 图标 */
+body.is-night .tile.is-round.is-lit .tile-body {
+  background: #0b0c0e !important;
+  border: 1.5px solid #f3f1e9 !important;
+  outline: 0 !important;
+  box-shadow: 0 0 26px rgba(247, 242, 218, 0.26), 0 4px 0 rgba(0, 0, 0, 0.55) !important;
+}
+
+/* ---------- 开场一句剧情 / 通关一句世界观 ---------- */
+.boot-lore {
+  max-width: 330px;
+  margin: 16px auto 0;
+  padding: 0 10px;
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 1.4px;
+  line-height: 1.8;
+  text-align: center;
+}
+.result-lore {
+  margin: 10px auto 14px;
+  max-width: 320px;
+  color: #9c988e;
+  font-size: 10.5px;
+  letter-spacing: 0.6px;
+  line-height: 1.7;
+  text-align: center;
+}
+.result-lore[hidden] { display: none; }
+.result-lore-who {
+  margin-right: 4px;
+  color: #7d7a72;
+}
+.result-lore-line { color: #cfccc2; }
+
+@media (max-width: 700px) {
+  .boot-lore { font-size: 9.5px; letter-spacing: 1px; margin-top: 12px; }
+  .result-lore { font-size: 10px; }
+}
+
+/* ---------- 全局 Q 弹增强 ---------- */
+:root { --jelly: cubic-bezier(.22, 1.7, .36, 1); }
+
+/* 按钮类：按下软一下，松手弹回来 */
+.boot-btn, .tool, .icon-btn, .pill-btn, .mode-switch button,
+.planet-save, .relic-arrow, .save-actions .btn, .result-revive, .result-planet-link, .boot-save {
+  transition: transform .34s var(--jelly), box-shadow .2s ease, background .18s ease,
+    color .18s ease, border-color .18s ease, opacity .18s ease;
+  will-change: transform;
+}
+.boot-btn:hover, .tool:hover:not(:disabled), .icon-btn:hover, .pill-btn:hover,
+.mode-switch button:hover, .planet-save:hover, .relic-arrow:hover,
+.save-actions .btn:hover, .result-revive:hover:not(:disabled),
+.result-planet-link:hover, .boot-save:hover {
+  transform: translateY(-2px) scale(1.03);
+}
+.boot-btn:active, .tool:active:not(:disabled), .icon-btn:active, .pill-btn:active,
+.mode-switch button:active, .planet-save:active, .relic-arrow:active,
+.save-actions .btn:active, .result-revive:active:not(:disabled),
+.result-planet-link:active, .boot-save:active {
+  transform: translateY(1px) scale(.93, 1.07);
+}
+.mode-switch button.is-active { transform: scale(1.05); }
+
+/* 牌：悬停轻浮，按下压扁（按下的压扁在原有规则里，这里只补悬停） */
+.game-card .tile.is-free:not(.is-picked) .tile-body {
+  transition: transform .26s var(--jelly), box-shadow .2s ease;
+}
+.game-card .tile.is-free:not(.is-picked):hover .tile-body {
+  transform: translateY(-3px) scale(1.035);
+}
+
+/* 数字跳动更弹 */
+@keyframes numberBump {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.28) rotate(-2deg); }
+  70% { transform: scale(.97) rotate(1deg); }
+  100% { transform: scale(1); }
+}
+
+/* 收集盘里的牌一直轻轻晃 */
+@keyframes trayJelly {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  30% { transform: translateY(-1.5px) scale(1.03, .97); }
+  64% { transform: translateY(.8px) scale(.985, 1.015); }
+}
+
+/* 弹层：进场带一点过冲 */
+@keyframes qPanelIn {
+  0% { opacity: 0; transform: translateY(20px) scale(.93); }
+  58% { opacity: 1; transform: translateY(-4px) scale(1.025); }
+  80% { transform: translateY(1px) scale(.996); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.result-panel, .gallery-panel, .save-panel, .upgrade-panel {
+  animation: qPanelIn .5s var(--jelly) both !important;
+}
+
+/* 星球酒馆进场也过冲一下 */
+@keyframes planetPanelIn {
+  0% { opacity: 0; transform: scale(.88); }
+  58% { opacity: 1; transform: scale(1.015); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* 提示条弹出来 */
+@keyframes toastPop {
+  0% { transform: translate(-50%, 6px) scale(.92); }
+  60% { transform: translate(-50%, 0) scale(1.04); }
+  100% { transform: translate(-50%, 0) scale(1); }
+}
+.toast.is-show { animation: toastPop .34s var(--jelly) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-btn, .tool, .icon-btn, .pill-btn, .mode-switch button, .planet-save, .relic-arrow,
+  .save-actions .btn, .result-revive, .result-planet-link, .boot-save,
+  .game-card .tile .tile-body { transition: none !important; }
+  .result-panel, .gallery-panel, .save-panel, .upgrade-panel, .toast.is-show { animation: none !important; }
+}
+
+/* ---------- 星球上的古树 / 石头（Blender 渲的像素小图） ---------- */
+.planet-canvas-wrap { position: relative; }
+.planet-prop {
+  position: absolute;
+  image-rendering: pixelated;
+  pointer-events: none;
+  user-select: none;
+  transform-origin: 50% 100%;
+  filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.55));
+}
+.planet-prop-tree {
+  left: 73%;
+  top: 92%;
+  width: 30%;
+  transform: translate(-50%, -100%);
+  animation: propSway 5.2s ease-in-out infinite;
+}
+.planet-prop-rock {
+  left: 30%;
+  top: 92%;
+  width: 16%;
+  transform: translate(-50%, -100%);
+}
+@keyframes propSway {
+  0%, 100% { transform: translate(-50%, -100%) rotate(-1.2deg); }
+  50% { transform: translate(-50%, -100%) rotate(1.2deg); }
+}

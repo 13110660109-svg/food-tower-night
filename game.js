@@ -241,43 +241,265 @@
   ];
   const DEFAULT_META = {
     stardust: 0,
+    coins: 0,
     stage: 0,
+    planetSeed: 0,
+    introSeen: false,
+    clears: 0,
     upgrades: { tray: 0, undo: 0, lens: 0 },
     owned: [],
     equipped: []
   };
 
-  function loadMeta() {
-    try {
-      const raw = localStorage.getItem(META_KEY);
-      if (!raw) return structuredClone(DEFAULT_META);
-      const parsed = JSON.parse(raw);
-      return {
-        stardust: Math.max(0, Number(parsed.stardust) || 0),
-        stage: Math.min(4, Math.max(0, Number(parsed.stage) || 0)),
-        upgrades: {
-          tray: Math.min(2, Math.max(0, Number(parsed.upgrades?.tray) || 0)),
-          undo: Math.min(2, Math.max(0, Number(parsed.upgrades?.undo) || 0)),
-          lens: Math.min(2, Math.max(
-            0,
-            Number(parsed.upgrades?.lens) || Number(parsed.upgrades?.peek) || 0
-          ))
-        },
-        owned: Array.isArray(parsed.owned) ? parsed.owned.filter((id) => RELICS.some((r) => r.id === id)) : [],
-        equipped: Array.isArray(parsed.equipped)
-          ? parsed.equipped.filter((id) => RELICS.some((r) => r.id === id)).slice(0, 3)
-          : []
-      };
-    } catch (err) {
-      return structuredClone(DEFAULT_META);
+  /* ---------------------------------------------------------
+     Save engine
+     One payload is written to four places at once:
+       ① localStorage 主键  ② localStorage 备份键  ③ Cookie  ④ 内存
+     If the system wipes any of them (QQ / WeChat 内置浏览器很常见),
+     the newest healthy copy is promoted and every channel is healed.
+     --------------------------------------------------------- */
+  const SAVE_KEY = "qtan-save-v3";
+  const SAVE_MIRROR_KEY = "qtan-save-v3.bak";
+  const SAVE_COOKIE = "qtan_save";
+  const SAVE_VERSION = 3;
+  const SAVE_BUILD = "20261211";
+
+  function saveHash(text) {
+    let hash = 0x811c9dc5;
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index);
+      hash = Math.imul(hash, 0x01000193);
     }
+    return (hash >>> 0).toString(36);
+  }
+
+  function parseSavePayload(raw) {
+    if (typeof raw !== "string" || !raw) return null;
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      return { corrupt: true, raw };
+    }
+    if (parsed && typeof parsed === "object" && Object.prototype.hasOwnProperty.call(parsed, "d")) {
+      if (parsed.s && parsed.s !== saveHash(JSON.stringify(parsed.d))) return { corrupt: true, raw };
+      return { data: parsed.d, stamp: Number(parsed.t) || 0, version: Number(parsed.v) || 0, raw };
+    }
+    return { data: parsed, stamp: 0, version: 1, raw, legacy: true };
+  }
+
+  const SaveStore = (() => {
+    const ctx = {
+      local: false,
+      cookie: false,
+      wroteAt: 0,
+      source: "内存",
+      restoredFrom: "",
+      corrupt: 0,
+      migrated: false
+    };
+    let data = { meta: null, best: 0, sound: true };
+    let stamp = 0;
+
+    const readLocal = (key) => {
+      try { return localStorage.getItem(key); } catch (err) { return null; }
+    };
+    const writeLocal = (key, value) => {
+      try {
+        localStorage.setItem(key, value);
+        if (readLocal(key) === value) ctx.local = true;
+        return true;
+      } catch (err) { return false; }
+    };
+    const dropLocal = (key) => {
+      try { localStorage.removeItem(key); } catch (err) { /* ignore */ }
+    };
+    const readCookie = () => {
+      try {
+        const jar = String(document.cookie || "").split(";");
+        for (const entry of jar) {
+          const piece = entry.replace(/^\s+/, "");
+          const cut = piece.indexOf("=");
+          if (cut < 0) continue;
+          if (piece.slice(0, cut) === SAVE_COOKIE) return decodeURIComponent(piece.slice(cut + 1));
+        }
+      } catch (err) { /* ignore */ }
+      return null;
+    };
+    const writeCookie = (value) => {
+      try {
+        const encoded = encodeURIComponent(value);
+        if (encoded.length > 3500) return false;
+        const secure = location.protocol === "https:" ? "; Secure" : "";
+        document.cookie = `${SAVE_COOKIE}=${encoded}; path=/; max-age=${730 * 86400}; SameSite=Lax${secure}`;
+        if (readCookie() === null) return false;
+        ctx.cookie = true;
+        return true;
+      } catch (err) { return false; }
+    };
+
+    const normalize = (incoming) => {
+      if (!incoming || typeof incoming !== "object") return null;
+      const meta = incoming.meta && typeof incoming.meta === "object"
+        ? incoming.meta
+        : (incoming.stardust !== undefined || incoming.stage !== undefined ? incoming : null);
+      return {
+        meta,
+        best: Math.max(0, Math.round(Number(incoming.best) || 0)),
+        sound: incoming.sound !== false
+      };
+    };
+
+    const adopt = (parsed, source) => {
+      const next = normalize(parsed.data);
+      if (!next) return false;
+      data = next;
+      stamp = parsed.stamp || 0;
+      ctx.source = source;
+      return true;
+    };
+
+    const flush = () => {
+      const now = Date.now();
+      const payload = JSON.stringify({ v: SAVE_VERSION, t: now, d: data, s: saveHash(JSON.stringify(data)) });
+      writeLocal(SAVE_KEY, payload);
+      writeLocal(SAVE_MIRROR_KEY, payload);
+      writeCookie(payload);
+      stamp = now;
+      ctx.wroteAt = now;
+      return payload;
+    };
+
+    const probe = () => {
+      try {
+        localStorage.setItem("qtan.probe", "1");
+        ctx.local = localStorage.getItem("qtan.probe") === "1";
+        localStorage.removeItem("qtan.probe");
+      } catch (err) { ctx.local = false; }
+      try {
+        document.cookie = "qtan_probe=1; path=/; max-age=60; SameSite=Lax";
+        ctx.cookie = String(document.cookie || "").indexOf("qtan_probe=") >= 0;
+      } catch (err) { ctx.cookie = false; }
+    };
+
+    const load = () => {
+      probe();
+      const sources = [
+        ["本地存储", parseSavePayload(readLocal(SAVE_KEY))],
+        ["备份位", parseSavePayload(readLocal(SAVE_MIRROR_KEY))],
+        ["Cookie", parseSavePayload(readCookie())]
+      ];
+      const usable = [];
+      for (const [name, parsed] of sources) {
+        if (!parsed) continue;
+        if (parsed.corrupt) {
+          ctx.corrupt += 1;
+          try { localStorage.setItem(`${SAVE_KEY}.corrupt-${Date.now()}`, String(parsed.raw).slice(0, 4000)); } catch (err) { /* ignore */ }
+          continue;
+        }
+        usable.push({ name, parsed });
+      }
+      if (usable.length) {
+        usable.sort((left, right) => (right.parsed.stamp || 0) - (left.parsed.stamp || 0));
+        const winner = usable[0];
+        adopt(winner.parsed, winner.name);
+        if (winner.name !== "本地存储") ctx.restoredFrom = winner.name;
+        flush();
+        return data;
+      }
+      const legacyMeta = parseSavePayload(readLocal(META_KEY));
+      const legacyBest = parseSavePayload(readLocal("qtan-best"));
+      const legacySound = parseSavePayload(readLocal("qtan-sound"));
+      if (legacyMeta || legacyBest || legacySound) {
+        data = {
+          meta: legacyMeta && !legacyMeta.corrupt && legacyMeta.data && typeof legacyMeta.data === "object" ? legacyMeta.data : null,
+          best: legacyBest && !legacyBest.corrupt ? Math.max(0, Math.round(Number(legacyBest.data) || 0)) : 0,
+          sound: legacySound && !legacySound.corrupt ? legacySound.data !== false : true
+        };
+        ctx.migrated = Boolean(data.meta);
+        flush();
+      }
+      return data;
+    };
+
+    const adoptExternal = (raw) => {
+      const parsed = parseSavePayload(raw);
+      if (!parsed || parsed.corrupt) return false;
+      if ((parsed.stamp || 0) <= stamp) return false;
+      return adopt(parsed, "另一个标签页");
+    };
+
+    const clear = () => {
+      dropLocal(SAVE_KEY);
+      dropLocal(SAVE_MIRROR_KEY);
+      dropLocal(META_KEY);
+      dropLocal("qtan-best");
+      dropLocal("qtan-sound");
+      try { document.cookie = `${SAVE_COOKIE}=; path=/; max-age=0; SameSite=Lax`; } catch (err) { /* ignore */ }
+      data = { meta: null, best: 0, sound: true };
+      stamp = 0;
+      ctx.wroteAt = 0;
+    };
+
+    return {
+      ctx,
+      load,
+      flush,
+      clear,
+      adoptExternal,
+      get data() { return data; },
+      set(field, value) {
+        data[field] = value;
+        flush();
+      }
+    };
+  })();
+
+  function sanitizeMeta(source) {
+    const parsed = source && typeof source === "object" ? source : DEFAULT_META;
+    return {
+      stardust: Math.max(0, Math.round(Number(parsed.stardust) || 0)),
+      coins: Math.max(0, Math.round(Number(parsed.coins) || 0)),
+      stage: Math.min(4, Math.max(0, Math.round(Number(parsed.stage) || 0))),
+      planetSeed: Math.max(0, Math.round(Number(parsed.planetSeed) || 0)),
+      introSeen: Boolean(parsed.introSeen),
+      clears: Math.max(0, Math.round(Number(parsed.clears) || 0)),
+      upgrades: {
+        tray: Math.min(2, Math.max(0, Number(parsed.upgrades && parsed.upgrades.tray) || 0)),
+        undo: Math.min(2, Math.max(0, Number(parsed.upgrades && parsed.upgrades.undo) || 0)),
+        lens: Math.min(2, Math.max(
+          0,
+          Number(parsed.upgrades && parsed.upgrades.lens) || Number(parsed.upgrades && parsed.upgrades.peek) || 0
+        ))
+      },
+      owned: Array.isArray(parsed.owned) ? parsed.owned.filter((id) => RELICS.some((relic) => relic.id === id)) : [],
+      equipped: Array.isArray(parsed.equipped)
+        ? parsed.equipped.filter((id) => RELICS.some((relic) => relic.id === id)).slice(0, 3)
+        : []
+    };
+  }
+
+  function loadMeta() {
+    const clean = sanitizeMeta(SaveStore.data.meta);
+    SaveStore.data.meta = clean;
+    return clean;
   }
 
   function saveMeta() {
-    try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (err) { /* ignore */ }
+    if (saveSuspended) return;
+    SaveStore.set("meta", meta);
   }
 
+  SaveStore.load();
+  const restoredMeta = SaveStore.data.meta;
   let meta = loadMeta();
+  let saveSuspended = false;
+  if (!meta.planetSeed) {
+    // 每份存档一颗自己的星球：同一个阶段，不同玩家看到的表面也不一样。
+    meta.planetSeed = Math.floor(Math.random() * 99991) + 7;
+    // 老存档缺这个字段就顺手补写；全新玩家等第一次真正保存时再落盘。
+    if (restoredMeta) SaveStore.set("meta", meta);
+  }
 
   function relicScore(matchedTiles, combo) {
     let flat = 0;
@@ -314,6 +536,9 @@
     layerMax: 9
   };
 
+  const REVIVE_COST = 200;
+  const COIN_TOOL_COST = { undo: 15, shuffle: 20 };
+
   const params = new URLSearchParams(location.search);
   const REDUCED = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -334,20 +559,18 @@
   }
 
   function storeGet(key, fallback) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw === null) return fallback;
-      return JSON.parse(raw);
-    } catch (err) {
-      return fallback;
-    }
+    if (key === "qtan-best") return Number.isFinite(SaveStore.data.best) ? SaveStore.data.best : fallback;
+    if (key === "qtan-sound") return typeof SaveStore.data.sound === "boolean" ? SaveStore.data.sound : fallback;
+    return fallback;
   }
 
   function storeSet(key, value) {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch (err) {
-      /* file:// or private mode can refuse storage; the game still works. */
+    if (key === "qtan-best") {
+      SaveStore.set("best", Math.max(0, Math.round(Number(value) || 0)));
+      return;
+    }
+    if (key === "qtan-sound") {
+      SaveStore.set("sound", value !== false);
     }
   }
 
@@ -907,60 +1130,10 @@
     },
 
     draw(angle) {
-      const canvas = this.canvas;
-      const ctx = this.ctx;
-      const data = this.image.data;
-      const size = canvas.width;
-      const cosA = Math.cos(angle);
-      const sinA = Math.sin(angle);
-      const palette = this.palette;
-      let offset = 0;
-
-      for (let y = 0; y < size; y += 1) {
-        const ny = ((y + 0.5) / size) * 2 - 1;
-        for (let x = 0; x < size; x += 1) {
-          const nx = ((x + 0.5) / size) * 2 - 1;
-          const r2 = nx * nx + ny * ny;
-          if (r2 > 1) {
-            data[offset + 3] = 0;
-            offset += 4;
-            continue;
-          }
-
-          const nz = Math.sqrt(1 - r2);
-          const rx = nx * cosA + nz * sinA;
-          const rz = -nx * sinA + nz * cosA;
-
-          let albedo =
-            0.24 +
-            this.noise3(rx * 3.25 + 9.2, ny * 3.25 + 4.1, rz * 3.25 + 7.7) * 0.52 +
-            this.noise3(rx * 7.8 + 2.4, ny * 7.8 + 8.2, rz * 7.8 + 1.3) * 0.2;
-
-          for (let i = 0; i < this.craters.length; i += 1) {
-            const c = this.craters[i];
-            const dot = rx * c.x + ny * c.y + rz * c.z;
-            if (dot > Math.cos(c.r)) {
-              const d = Math.acos(Math.min(1, dot)) / c.r;
-              albedo -= (1 - d * d) * c.depth;
-            }
-          }
-
-          const diffuse = Math.max(0, nx * -0.54 + ny * 0.42 + nz * 0.73);
-          const specular = Math.pow(diffuse, 11) * 0.2;
-          const rim = Math.pow(1 - nz, 2.4) * 0.5;
-          let light = albedo * (0.32 + diffuse * 0.9) + rim + specular + 0.075;
-          if (r2 > 0.95) light *= 0.78;
-          light = Math.max(0, Math.min(0.999, light));
-
-          const shade = palette[Math.min(5, Math.floor(light * 6))];
-          data[offset] = shade[0];
-          data[offset + 1] = shade[1];
-          data[offset + 2] = shade[2];
-          data[offset + 3] = 255;
-          offset += 4;
-        }
-      }
-      ctx.putImageData(this.image, 0, 0);
+      if (!this.canvas || !this.ctx) return;
+      // 标题旁那颗保持原来的像素星球，不跟着换。
+      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      drawPlanetPixels(this.ctx, this.canvas.width, 48, angle, meta.stage || 0, meta.planetSeed || 0);
     }
   };
 
@@ -984,7 +1157,7 @@
     tiles: [],
     tileMap: new Map(),
     palette: [],
-    theme: "food",
+    theme: "",
     themeBag: [],
     seenTypes: new Set(),
     busy: true,
@@ -995,6 +1168,7 @@
     levelStartScore: 0,
     levelStartTime: 0,
     levelTileCount: 0,
+    layerTotal: 0,
     levelYield: 0,
     levelBreakdown: null,
     spawnUntil: 0,
@@ -1003,6 +1177,7 @@
     hintTimer: 0,
     fast: params.has("fast"),
     resultMode: "win",
+    revived: false,
     hasStartedOnce: false,
     lastPickAt: 0,
     introLineIndex: 0,
@@ -1011,7 +1186,7 @@
     introChar: 0,
     transitioning: false,
     gameplayStarted: false,
-    mode: params.get("mode") === "night" ? "night" : params.get("mode") === "spotlight" ? "spotlight" : "classic",
+    mode: params.get("mode") === "night" ? "night" : params.get("mode") === "spotlight" ? "spotlight" : params.get("mode") === "easy" ? "easy" : "classic",
     cursor: { x: -1000, y: -1000, active: false, moved: false, nx: 0, ny: 0, clientX: -1000, clientY: -1000 },
     lightRAF: 0,
     lightLastFrame: 0,
@@ -1055,6 +1230,31 @@
     "夜航第七天，一颗饿坏的小行星停在窗外。",
     "厨房里的食物自己叠成一座塔，塔顶亮着一颗星。",
     "拆掉美食塔，把味道喂给行星。它亮一点，你就离家近一点。"
+  ];
+
+  // 通关剧情：一条按关卡推进的长线故事（古树），后面关卡循环用短句。
+  const STORY_BEATS = [
+    ["……好暖。这是什么味道？", "再来一点，我还没吃饱。"],
+    ["我想起来了，我身上本来长着一棵树。", "树早就枯了，只剩根，埋在很深的地壳里。"],
+    ["你每喂我一次，根就往上长一点。", "别急，它睡了很多年。"],
+    ["地壳暖了，根碰到了水。", "有水，树就会醒。"],
+    ["它记得风。以前风一吹，整棵树都会响。", "……你听，根在响。"],
+    ["第一片叶子。它认得你的味道。", "再喂它一点，它会长得更快。"],
+    ["云的影子落在树冠上，像很久以前那样。", "那时候我还没离开轨道。"],
+    ["树梢够到天了。它在等一场雨。", "雨会替它把味道送到根里。"],
+    ["花苞。原来它开花是这个声音。", "很轻，像有人在很远的地方敲碗。"],
+    ["花开了。整颗星球都是味道。", "只要你还来，它每年都会开。"]
+  ];
+  const STORY_POOL = [
+    ["树影落在海上，风替它数着年轮。", "你今晚喂的味道，它记住了。"],
+    ["年轮多了一圈，树在夜里发亮。", "下一顿，也拜托了。"],
+    ["它开始把味道分给路过的小行星。", "像你当初分给我那样。"],
+    ["树根在很深的地方说着什么。", "我听不清，但应该是谢谢。"]
+  ];
+  const FAIL_LORE = [
+    "……没关系，我还能等。",
+    "盘子满了？那我先舔一口。",
+    "别急，我们再来一次。"
   ];
 
   const PERKS = [
@@ -1128,8 +1328,7 @@
   function makePositions() {
     const positions = [];
     const layerCounts = new Map();
-    // Both modes use a jittered 7x4 cloud, so the top layer always shows
-    // 20–25 cards at once. Night only limits how many are lit at a time.
+    // Jittered 7x4 cloud of anchors; every mode draws its layers from it.
     const anchors = [];
     for (let i = 0; i < 28; i += 1) {
       let best = null;
@@ -1149,19 +1348,36 @@
     }
 
     const classic = state.mode === "classic";
+    const easy = state.mode === "easy";
     const memory = state.mode === "night";
-    const layerTotal = classic ? 7 : memory ? 12 : randInt(6, 7);
-    for (let layer = 0; layer < layerTotal; layer += 1) {
-      const count = classic
-        ? layer === layerTotal - 1 ? 8 : randInt(13, 15)
-        : memory
-          ? 8
-          : layer === layerTotal - 1 ? 8 : randInt(8, 12);
+    const plan = [];
+
+    if (memory) {
+      for (let layer = 0; layer < 12; layer += 1) plan.push(8);
+    } else if (classic || easy) {
+      // 120 cards, split across a random number of layers, small top layer.
+      const layerTotal = classic ? randInt(6, 8) : randInt(5, 6);
+      const topCount = classic ? 8 : 10;
+      const lower = layerTotal - 1;
+      const base = Math.floor((120 - topCount) / lower);
+      let extra = (120 - topCount) % lower;
+      for (let layer = 0; layer < lower; layer += 1) {
+        plan.push(base + (extra > 0 ? 1 : 0));
+        if (extra > 0) extra -= 1;
+      }
+      plan.push(topCount);
+    } else {
+      const layerTotal = randInt(6, 7);
+      for (let layer = 0; layer < layerTotal; layer += 1) {
+        plan.push(layer === layerTotal - 1 ? 8 : randInt(8, 12));
+      }
+    }
+
+    plan.forEach((count, layer) => {
       const cells = shuffle(anchors).slice(0, Math.min(count, anchors.length));
       const shiftX = rand(-28, 28);
       const shiftY = rand(-18, 18);
       layerCounts.set(String(layer), cells.length);
-
       cells.forEach((anchor) => {
         positions.push({
           layer,
@@ -1169,14 +1385,13 @@
           y: Math.max(0, Math.min(CFG.boardH - CFG.tile, anchor.y + shiftY + rand(-5, 5)))
         });
       });
-    }
+    });
 
-    // Variable total; trim only from layers that keep at least one card so
-    // the level always divides cleanly into triples.
+    // Keep the level divisible by three, trimming only from layers that stay non-empty.
     let remainder = positions.length % 3;
     while (remainder > 0) {
       const candidates = positions.filter(
-        (position) => layerCounts.get(String(position.layer)) > 1 && position.layer !== layerTotal - 1
+        (position) => layerCounts.get(String(position.layer)) > 1 && position.layer !== plan.length - 1
       );
       if (!candidates.length) break;
       const victim = candidates[Math.floor(Math.random() * candidates.length)];
@@ -1283,7 +1498,8 @@
   }
 
   function choosePalette(level) {
-    const target = Math.min(20, 15 + level);
+    // Fully random每关：图案种类数也随机，而不是随关卡线性增长。
+    const target = state.mode === "easy" ? randInt(8, 12) : randInt(12, 20);
     const theme = state.theme || "food";
     const themeTypes = TYPES.map((_, i) => i).filter((i) => typeTheme(TYPES[i]) === theme);
     const unseen = shuffle(themeTypes.filter((i) => !state.seenTypes.has(i)));
@@ -1345,6 +1561,7 @@
     dom.stage = $("#stage");
     dom.gameCard = $("#gameCard");
     dom.score = $("#scoreValue");
+    dom.coin = $("#coinValue");
     dom.level = $("#levelValue");
     dom.remaining = $("#remainingValue");
     dom.topCount = $("#topCount");
@@ -1383,6 +1600,7 @@
     dom.planetProgress = $("#planetProgress");
     dom.planetOutput = $("#planetOutput");
     dom.stardustValue = $("#stardustValue");
+    dom.coinsValue = $("#coinsValue");
     dom.growBtn = $("#growBtn");
     dom.drawRelicBtn = $("#drawRelicBtn");
     dom.relicShelf = $("#relicShelf");
@@ -1393,16 +1611,35 @@
     dom.relicTip = $("#relicTip");
     dom.planetNote = $("#planetNote");
     dom.planetPanel = $(".planet-panel");
+    dom.saveBtn = $("#saveBtn");
+    dom.bootSaveBtn = $("#bootSaveBtn");
+    dom.saveOverlay = $("#saveOverlay");
+    dom.saveClose = $("#saveClose");
+    dom.saveStatus = $("#saveStatus");
+    dom.saveTime = $("#saveTime");
+    dom.saveDust = $("#saveDust");
+    dom.saveBest = $("#saveBest");
+    dom.saveCode = $("#saveCode");
+    dom.saveCopy = $("#saveCopy");
+    dom.saveImport = $("#saveImport");
+    dom.saveDownload = $("#saveDownload");
+    dom.saveReset = $("#saveReset");
+    dom.saveHint = $("#saveHint");
     dom.shopCards = $$(".planet-upgrade");
     dom.startOverlay = $("#startOverlay");
     dom.startBest = $("#startBest");
+    dom.bootLore = $("#bootLore");
     dom.startBtn = $("#startBtn");
     dom.startStrip = $("#startStrip");
     dom.bootScreen = $("#bootScreen");
     dom.bootSoundBtn = $("#bootSoundBtn");
     dom.bootTitleRow = $("#bootTitleRow");
     dom.planetCanvas = $("#planetCanvas");
+    dom.planetTree = $("#planetTree");
+    dom.planetRock = $("#planetRock");
     dom.introOverlay = $("#introOverlay");
+    dom.introLevel = $(".intro-level");
+    dom.introTitle = $("#introTitle");
     dom.introText = $("#introText");
     dom.introArrow = $("#introArrow");
     dom.introEnter = $("#introEnter");
@@ -1415,15 +1652,28 @@
     dom.resultKicker = $("#resultKicker");
     dom.resultTitle = $("#resultTitle");
     dom.resultSub = $("#resultSub");
+    dom.resultLore = $("#resultLore");
     dom.resultScore = $("#resultScore");
     dom.resultBest = $("#resultBest");
     dom.resultCombo = $("#resultCombo");
     dom.resultYield = $("#resultYield");
+    dom.resultRevive = $("#resultRevive");
     dom.resultPrimary = $("#resultPrimary");
     dom.resultSecondary = $("#resultSecondary");
     dom.resultMascot = $("#resultMascot");
     dom.toast = $("#toast");
     dom.fxLayer = $("#fxLayer");
+  }
+
+  function sizeTray() {
+    if (!dom.tray) return;
+    const width = dom.tray.clientWidth;
+    if (!width) return;
+    const count = Math.max(1, state.traySize);
+    const gap = width < 430 || count >= 9 ? 6 : 10;
+    const slot = clamp(Math.floor((width - (count - 1) * gap - 2) / count), 20, 70);
+    dom.tray.style.setProperty("--slot", `${slot}px`);
+    dom.tray.style.setProperty("--gap", `${gap}px`);
   }
 
   function buildTraySlots() {
@@ -1438,6 +1688,7 @@
       slot.dataset.index = String(i);
       dom.traySlots.appendChild(slot);
     }
+    sizeTray();
   }
 
   function mountNightUI() {
@@ -1446,6 +1697,7 @@
     modes.setAttribute("aria-label", "选择玩法");
     modes.innerHTML = `
       <button type="button" data-mode="classic">✧ 经典叠塔</button>
+      <button type="button" data-mode="easy">◐ 简单模式</button>
       <button type="button" data-mode="night">◉ 夜航记忆</button>
       <button type="button" data-mode="spotlight">⌖ 鼠标探照</button>`;
     const modeDesc = document.createElement("p");
@@ -1527,6 +1779,7 @@
     const spotlight = state.mode === "spotlight";
     document.body.classList.toggle("is-night", night);
     document.body.classList.toggle("is-spotlight", spotlight);
+    document.body.classList.toggle("is-easy", state.mode === "easy");
     document.body.classList.toggle("is-cursor-light", night && cursorLighting());
     document.body.classList.toggle("is-light-burst", night && (pulseActive() || previewActive()));
     document.body.classList.toggle("is-peeking", night && (state.peekActive || previewActive()));
@@ -1536,7 +1789,9 @@
           ? "记住短暂亮起的 8 张牌，再用同款配对推进"
           : spotlight
             ? "鼠标照到哪里，哪里才出现图标"
-            : "看清顶层，收集三个同款";
+            : state.mode === "easy"
+              ? "120 张牌 · 5–6 层 · 9 格收集盘，随便点都能消"
+              : "看清顶层，收集三个同款";
     }
     if (!dom.nightToolbar) return;
     dom.nightToolbar.hidden = !night;
@@ -1580,8 +1835,20 @@
     dom.runPerks.innerHTML = perkHtml + relicHtml;
     const sub = dom.bootScreen.querySelector(".boot-sub");
     const tag = dom.bootScreen.querySelector(".boot-tag");
-    if (sub) sub.textContent = night ? "在黑暗里，收集发光的味道" : "60 种美食 · 10 层叠叠三消";
-    if (tag) tag.textContent = night ? "鼠标探照 / 三消充能 / 局内三选一" : "点掉上层 / 三个同款 / 七格收集盘";
+    if (sub) {
+      sub.textContent = night
+        ? "在黑暗里，收集发光的味道"
+        : state.mode === "easy"
+          ? "慢慢来，这一塔不会为难你"
+          : "60 种美食 · 10 层叠叠三消";
+    }
+    if (tag) {
+      tag.textContent = night
+        ? "鼠标探照 / 三消充能 / 局内三选一"
+        : state.mode === "easy"
+          ? "120 张牌 / 9 格收集盘 / 12 张可点"
+          : "点掉上层 / 三个同款 / 七格收集盘";
+    }
   }
 
   function refreshLighting(options = {}) {
@@ -1598,7 +1865,7 @@
     const available = roundSet || new Set(free.map((tile) => tile.id));
     const previous = new Set(state.litIds);
     state.litIds = new Set([...state.litIds].filter((id) => available.has(id)));
-    if (state.mode === "classic" || pulseActive() || previewActive()) {
+    if (state.mode === "classic" || state.mode === "easy" || pulseActive() || previewActive()) {
       available.forEach((id) => state.litIds.add(id));
     } else if (state.peekActive) {
       state.litIds = new Set([...state.peekIds].filter((id) => available.has(id)));
@@ -1607,7 +1874,7 @@
     }
     for (const tile of state.tiles) {
       if (!tile.el) continue;
-      const lit = state.mode === "classic" || (available.has(tile.id) && state.litIds.has(tile.id));
+      const lit = state.mode === "classic" || state.mode === "easy" || (available.has(tile.id) && state.litIds.has(tile.id));
       const echo =
         state.mode === "night" &&
         !lit &&
@@ -2053,7 +2320,7 @@
     clearHoverGhosts();
     state.clockPausedAt = 0;
     state.pausedPulse = 0;
-    state.traySize = CFG.traySize + meta.upgrades.tray;
+    state.traySize = CFG.traySize + meta.upgrades.tray + (state.mode === "easy" ? 2 : 0);
     state.mods = { lights: 0, battery: 0, pulse: 0, combo: 0, score: 0, echo: 0, lens: 0 };
     state.perks = [];
     state.pendingPerks = [];
@@ -2080,8 +2347,9 @@
     state.tiles = [];
     state.tileMap.clear();
     state.undoStack = [];
-    state.undos = 3 + meta.upgrades.undo;
-    state.shuffles = 1;
+    state.undos = 3 + meta.upgrades.undo + (state.mode === "easy" ? 1 : 0);
+    state.shuffles = 1 + (state.mode === "easy" ? 1 : 0);
+    state.revived = false;
     state.peekCharges = 0;
     state.spotlightRadius = 150 + meta.upgrades.lens * 12 + state.mods.lens * 28;
     state.spotlightX = -999;
@@ -2089,15 +2357,10 @@
     state.spotlightInside = false;
     if (typeof clearSpotlight === "function") clearSpotlight();
     state.levelMoves = 0;
-    if (level === 1) {
-      state.theme = "food";
-      state.themeBag = [];
-    } else {
-      if (!state.themeBag.length) {
-        state.themeBag = shuffle(["fantasy", "adventure", "furniture", "home"]);
-      }
-      state.theme = state.themeBag.pop();
-    }
+    const THEMES = ["food", "fantasy", "adventure", "furniture", "home"];
+    const themePool = state.theme ? THEMES.filter((theme) => theme !== state.theme) : THEMES.slice();
+    state.theme = themePool[Math.floor(Math.random() * themePool.length)] || "food";
+    state.themeBag = [];
     state.palette = choosePalette(level);
     if (!preview) state.levelStartScore = state.score;
     state.levelStartTime = performance.now();
@@ -2134,6 +2397,7 @@
     if (state.mode === "night") setupNightRounds(tiles);
     state.tiles = tiles;
     state.levelTileCount = tiles.length;
+    state.layerTotal = tiles.reduce((max, tile) => Math.max(max, tile.layer), 0) + 1;
     tiles.forEach((tile) => state.tileMap.set(tile.id, tile));
 
     const fragment = document.createDocumentFragment();
@@ -2207,11 +2471,13 @@
     }
     // Classic is a deliberate bottleneck: never more than 8 pickable cards.
     // Lower exposed cards are kept blocked until a higher card is removed.
-    if (state.mode === "classic") {
+    // Easy mode widens the window to 12 so there is always something to clear.
+    if (state.mode === "classic" || state.mode === "easy") {
+      const pickableCap = state.mode === "easy" ? 12 : 10;
       const freeNow = board.filter((tile) => !tile.blocked);
-      if (freeNow.length > 8) {
+      if (freeNow.length > pickableCap) {
         freeNow.sort((a, b) => b.layer - a.layer || b.rank - a.rank);
-        for (const extra of freeNow.slice(8)) {
+        for (const extra of freeNow.slice(pickableCap)) {
           extra.blocked = true;
           if (extra.el) {
             extra.el.classList.remove("is-free", "just-free");
@@ -2437,47 +2703,67 @@
   let metaPlanetRaf = 0;
   let metaPlanetAngle = 0;
 
-  function drawMetaPlanet(angle = metaPlanetAngle) {
-    const canvas = dom.metaPlanet;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const size = canvas.width;
-    const pixels = 72;
-    const cell = size / pixels;
-    const stage = meta.stage;
-    ctx.clearRect(0, 0, size, size);
+  /* Blender 渲的 5 个阶段 × 16 帧旋转序列；加载失败时退回程序化像素球 */
+  const PLANET_FRAMES = 16;
+  const planetSprites = new Map();
 
-    const tilt = 0.32;
+  function planetSprite(stage) {
+    const index = Math.max(0, Math.min(4, Math.round(stage) || 0));
+    if (!planetSprites.has(index)) {
+      const img = new Image();
+      img.src = `planet-${index}.png`;
+      planetSprites.set(index, img);
+    }
+    return planetSprites.get(index);
+  }
+
+  function drawPlanetFrame(ctx, canvas, stage) {
+    const img = planetSprite(stage);
+    if (!img || !img.complete || !img.naturalWidth) return false;
+    const frameW = img.naturalWidth / PLANET_FRAMES;
+    const frame = Math.floor(performance.now() / 110) % PLANET_FRAMES;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, frame * frameW, 0, frameW, img.naturalHeight, 0, 0, canvas.width, canvas.height);
+    return true;
+  }
+
+  /* 标题星球和星球酒馆共用同一个像素渲染器：
+     阶段决定地貌（星核 → 地壳 → 海洋 → 大气 → 宜居 + 行星环），
+     seed 决定同一阶段下每个玩家自己那颗星球的表面。 */
+  function drawPlanetPixels(ctx, size, cells, angle, stage, seed) {
+    const cell = size / cells;
+    const tilt = 0.28 + ((seed % 13) / 13) * 0.12;
     const cosT = Math.cos(tilt);
     const sinT = Math.sin(tilt);
     const cosA = Math.cos(angle);
     const sinA = Math.sin(angle);
     const light = [-0.6, 0.5, 0.6];
     const lightLen = Math.hypot(light[0], light[1], light[2]);
+    const spin = (seed % 997) * 0.011;
 
-    for (let py = 0; py < pixels; py += 1) {
-      for (let px = 0; px < pixels; px += 1) {
-        const u = ((px + 0.5) / pixels) * 2 - 1;
-        const v = ((py + 0.5) / pixels) * 2 - 1;
+    for (let py = 0; py < cells; py += 1) {
+      for (let px = 0; px < cells; px += 1) {
+        const u = ((px + 0.5) / cells) * 2 - 1;
+        const v = ((py + 0.5) / cells) * 2 - 1;
         const d = u * u + v * v;
 
-        // Stage 4 gets a pixel ring, drawn outside the sphere.
-        if (stage === 4 && d > 1) {
-          const rr = Math.hypot(u, v / 0.24);
-          if (rr > 0.68 && rr < 0.97) {
-            const stripe = hash3(Math.floor((rr - 0.68) * 30), 2.3, 5.1);
-            ctx.fillStyle = planetShade(0.35 + stripe * 0.38);
-            ctx.fillRect(px * cell, py * cell, Math.ceil(cell), Math.ceil(cell));
-          }
-          continue;
-        }
+        // 「宜居行星」外面那圈倾斜的环：球外画，球面前半圈压在上面。
+        const rr = Math.hypot(u, v / 0.24);
+        const onRing = stage >= 4 && rr > 0.6 && rr < 1.02;
+        const ringLum = onRing
+          ? (1 - (Math.abs(rr - 0.81) / 0.21) * 0.5) * (0.62 + hash3(Math.floor((rr - 0.6) * 26) + spin, 2.3, 5.1) * 0.38)
+          : 0;
 
         if (d > 1) {
+          if (onRing) {
+            ctx.fillStyle = planetShade(ringLum);
+            ctx.fillRect(px * cell, py * cell, Math.ceil(cell), Math.ceil(cell));
+            continue;
+          }
           if (stage >= 2 && d < 1.045) {
             const side = Math.max(0, u * -0.45 + v * 0.55 + 0.35);
             if (side > 0.42) {
-              ctx.fillStyle = planetShade(0.55 + side * 0.35);
+              ctx.fillStyle = planetShade(0.5 + side * 0.35);
               ctx.fillRect(px * cell, py * cell, Math.ceil(cell), Math.ceil(cell));
             }
           }
@@ -2498,21 +2784,21 @@
 
         let lum = 0.1;
         if (stage === 0) {
-          const h = fbm3(tilted[0] * 2.1 + 4.2, tilted[1] * 2.1 + 8.3, tilted[2] * 2.1 + 1.7);
+          const h = fbm3(tilted[0] * 2.1 + spin + 4.2, tilted[1] * 2.1 + 8.3, tilted[2] * 2.1 + 1.7);
           const crack = Math.abs(h - 0.48);
           lum = crack < 0.02 ? 1 : crack < 0.05 ? 0.66 : 0.4 + h * 0.32;
         } else if (stage === 1) {
-          const h = fbm3(tilted[0] * 2.6, tilted[1] * 2.6, tilted[2] * 2.6);
+          const h = fbm3(tilted[0] * 2.6 + spin, tilted[1] * 2.6, tilted[2] * 2.6);
           lum = 0.25 + h * 0.48;
           if (h > 0.62) lum = 0.7;
           if (Math.abs(tilted[1]) > 0.82) lum *= 0.72;
         } else {
-          const h = fbm3(tilted[0] * 2.3 + 2.7, tilted[1] * 2.3 + 1.1, tilted[2] * 2.3 + 6.2);
+          const h = fbm3(tilted[0] * 2.3 + spin + 2.7, tilted[1] * 2.3 + 1.1, tilted[2] * 2.3 + 6.2);
           const sea = stage === 2 ? 0.5 : 0.42;
           if (h < sea) lum = 0.035 + (h / sea) * 0.12;
           else lum = 0.48 + (h - sea) * 0.9;
           if (Math.abs(tilted[1]) > 0.78) lum = 0.92;
-          const cloud = fbm3(tilted[0] * 4.1 + 9, tilted[1] * 4.1 + 2, tilted[2] * 4.1 + 4);
+          const cloud = fbm3(tilted[0] * 4.1 + 9 + spin, tilted[1] * 4.1 + 2, tilted[2] * 4.1 + 4);
           const cover = stage === 2 ? 0.16 : stage === 3 ? 0.5 : 0.32;
           if (cloud > 0.7 - cover * 0.22) lum = 0.94;
         }
@@ -2522,10 +2808,22 @@
         lum *= stage === 0 ? 0.82 + band * 0.3 : 0.62 + band * 0.5;
         if (d > 0.92 && ndl > 0.12) lum = Math.max(lum, stage >= 2 ? 0.86 : 0.68);
         if (stage === 0) lum = Math.max(lum, 0.24);
+        // 环的前半圈压在球面上，这样「宜居行星」一眼能和上一阶区分开。
+        if (onRing && v > 0.05) lum = Math.max(lum, ringLum * 0.95);
         ctx.fillStyle = planetShade(lum);
         ctx.fillRect(px * cell, py * cell, Math.ceil(cell), Math.ceil(cell));
       }
     }
+  }
+
+  function drawMetaPlanet(angle = metaPlanetAngle) {
+    const canvas = dom.metaPlanet;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    if (drawPlanetFrame(ctx, canvas, meta.stage)) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawPlanetPixels(ctx, canvas.width, 72, angle, meta.stage, meta.planetSeed || 0);
   }
 
   function startMetaPlanetLoop() {
@@ -2590,6 +2888,20 @@
     }
     if (dom.planetOutput) dom.planetOutput.textContent = `产出加成 +${Math.round(meta.stage * 5)}%`;
     animatePlanetDust(Math.round(meta.stardust));
+    if (dom.coinsValue) dom.coinsValue.textContent = Math.round(meta.coins).toLocaleString("zh-CN");
+
+    // 星球上那棵树跟着通关次数长大；过了几关才有石头。
+    const clears = meta.clears || 0;
+    const treeByClears = [0, 0, 1, 1, 2, 2, 3, 3, 3, 4];
+    const treeStage = treeByClears[Math.min(clears, treeByClears.length - 1)];
+    if (dom.planetTree) {
+      dom.planetTree.src = `tree-${treeStage}.png`;
+      dom.planetTree.hidden = false;
+    }
+    if (dom.planetRock) {
+      dom.planetRock.src = "rock.png";
+      dom.planetRock.hidden = clears < 4;
+    }
     if (dom.planetProgress) {
       dom.planetProgress.innerHTML = PLANET_STAGES.map((_, index) => `<i class="${index <= meta.stage ? "is-on" : ""}"></i>`).join("");
     }
@@ -2709,6 +3021,188 @@
     audio.ui();
   }
 
+  /* ---------------------------------------------------------
+     Save panel · 存档码
+     --------------------------------------------------------- */
+  const SAVE_CODE_PREFIX = "FTN1.";
+
+  function encodeBase64(text) {
+    try {
+      const bytes = new TextEncoder().encode(text);
+      let binary = "";
+      bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+      return btoa(binary);
+    } catch (err) {
+      return btoa(unescape(encodeURIComponent(text)));
+    }
+  }
+
+  function decodeBase64(text) {
+    try {
+      const binary = atob(text);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+      return new TextDecoder().decode(bytes);
+    } catch (err) {
+      return decodeURIComponent(escape(atob(text)));
+    }
+  }
+
+  function saveSnapshot() {
+    return {
+      app: "food-tower",
+      v: SAVE_VERSION,
+      t: Date.now(),
+      d: {
+        meta,
+        best: Math.max(0, Math.round(Number(state.best) || 0)),
+        sound: state.soundOn !== false
+      }
+    };
+  }
+
+  function buildSaveCode() {
+    return SAVE_CODE_PREFIX + encodeBase64(JSON.stringify(saveSnapshot())).replace(/=+$/, "");
+  }
+
+  function importSaveCode(raw) {
+    const text = String(raw || "").replace(/\s+/g, "");
+    if (!text) return "empty";
+    const body = text.indexOf(SAVE_CODE_PREFIX) === 0 ? text.slice(SAVE_CODE_PREFIX.length) : text;
+    let parsed;
+    try {
+      parsed = JSON.parse(decodeBase64(body));
+    } catch (err) {
+      return "bad-code";
+    }
+    const incoming = parsed && parsed.d ? parsed.d : parsed;
+    if (!incoming || typeof incoming !== "object" || !incoming.meta || typeof incoming.meta !== "object") {
+      return "bad-code";
+    }
+    meta = sanitizeMeta(incoming.meta);
+    state.best = Math.max(0, Math.round(Number(incoming.best) || 0));
+    state.soundOn = incoming.sound !== false;
+    audio.enabled = state.soundOn;
+    SaveStore.data.meta = meta;
+    SaveStore.data.best = state.best;
+    SaveStore.data.sound = state.soundOn;
+    SaveStore.flush();
+    return "ok";
+  }
+
+  function saveStatusText() {
+    const ctx = SaveStore.ctx;
+    if (ctx.local && ctx.cookie) return "已保存 · 本地存储 + 备份位 + Cookie 三份";
+    if (ctx.local) return "已保存 · 本地存储 + 备份位（Cookie 不可用）";
+    if (ctx.cookie) return "已保存 · Cookie 备份（本地存储被浏览器禁用）";
+    return "⚠ 本机禁止写入存储 · 请复制存档码自己保管";
+  }
+
+  function refreshSavePanel() {
+    if (!dom.saveOverlay) return;
+    if (dom.saveStatus) dom.saveStatus.textContent = saveStatusText();
+    if (dom.saveTime) {
+      dom.saveTime.textContent = SaveStore.ctx.wroteAt
+        ? new Date(SaveStore.ctx.wroteAt).toLocaleString("zh-CN", { hour12: false })
+        : "尚未保存";
+    }
+    if (dom.saveDust) dom.saveDust.textContent = String(Math.round(meta.stardust));
+    if (dom.saveBest) dom.saveBest.textContent = (Number(state.best) || 0).toLocaleString("zh-CN");
+    if (dom.saveHint) {
+      const notes = [];
+      if (SaveStore.ctx.migrated) notes.push("已从旧版存档迁移");
+      if (SaveStore.ctx.restoredFrom) notes.push(`已从${SaveStore.ctx.restoredFrom}恢复`);
+      if (SaveStore.ctx.corrupt) notes.push(`跳过 ${SaveStore.ctx.corrupt} 份损坏数据`);
+      notes.push(`存档引擎 v${SAVE_VERSION} · 构建 ${SAVE_BUILD}`);
+      dom.saveHint.textContent = notes.join(" · ");
+    }
+  }
+
+  function openSavePanel() {
+    if (!dom.saveOverlay) return;
+    dom.saveOverlay.hidden = false;
+    if (dom.saveCode) dom.saveCode.value = buildSaveCode();
+    refreshSavePanel();
+    audio.ui();
+  }
+
+  function closeSavePanel() {
+    if (!dom.saveOverlay) return;
+    dom.saveOverlay.hidden = true;
+    audio.ui();
+  }
+
+  function copySaveCode() {
+    if (!dom.saveCode) return;
+    if (!dom.saveCode.value) dom.saveCode.value = buildSaveCode();
+    const code = dom.saveCode.value;
+    const fallback = () => {
+      try {
+        dom.saveCode.focus();
+        dom.saveCode.select();
+        document.execCommand("copy");
+        showToast("存档码已复制", 1800);
+      } catch (err) {
+        showToast("请长按存档码手动复制", 2400);
+      }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(() => showToast("存档码已复制", 1800)).catch(fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function submitSaveCode() {
+    if (!dom.saveCode) return;
+    const result = importSaveCode(dom.saveCode.value);
+    if (result === "empty") {
+      showToast("先把存档码粘贴到框里", 2200);
+      return;
+    }
+    if (result !== "ok") {
+      showToast("存档码不完整或已损坏", 2400);
+      return;
+    }
+    showToast("存档已导入，正在重新加载…", 1600);
+    window.setTimeout(() => window.location.reload(), 700);
+  }
+
+  function downloadSave() {
+    try {
+      const blob = new Blob([JSON.stringify(saveSnapshot(), null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `food-tower-save-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+      showToast("存档文件已下载", 1800);
+    } catch (err) {
+      showToast("这台设备不支持下载，请用存档码", 2400);
+    }
+  }
+
+  function resetSave() {
+    if (!window.confirm("确定清空本机存档？星尘、行星和遗物都会归零。")) return;
+    saveSuspended = true;
+    SaveStore.clear();
+    window.location.reload();
+  }
+
+  function syncExternalSave(raw) {
+    if (!SaveStore.adoptExternal(raw)) return;
+    meta = sanitizeMeta(SaveStore.data.meta);
+    state.best = SaveStore.data.best;
+    if (dom.startBest) dom.startBest.textContent = `最高分 ${state.best.toLocaleString("zh-CN")}`;
+    if (typeof renderPlanetPanel === "function") renderPlanetPanel();
+    updateHUD();
+    showToast("存档已从另一个标签页同步", 2000);
+  }
+
+
   function growPlanet() {
     const next = PLANET_STAGES[meta.stage + 1];
     if (!next || meta.stardust < next.cost) return;
@@ -2796,10 +3290,11 @@
     setNumber(dom.score, Math.round(state.score));
     setNumber(dom.level, state.level);
     setNumber(dom.remaining, boardCount());
+    if (dom.coin) setNumber(dom.coin, meta.coins);
     if (dom.topCount) dom.topCount.textContent = String(topLayerCount());
     if (dom.boardModeLabel) {
       dom.boardModeLabel.textContent =
-        state.mode === "night" ? "夜航" : state.mode === "spotlight" ? "探照" : "经典";
+        state.mode === "night" ? "夜航" : state.mode === "spotlight" ? "探照" : state.mode === "easy" ? "简单" : "经典";
     }
     if (dom.boardTip) {
       dom.boardTip.textContent =
@@ -2807,14 +3302,20 @@
           ? "每轮 8 张 · 两次三消翻轮"
           : state.mode === "spotlight"
             ? "鼠标照到哪里，哪里才出现"
-            : "随机叠塔 · 三个同款";
+            : state.mode === "easy"
+              ? `${state.levelTileCount} 张 · ${state.layerTotal || 6} 层 · 好消除`
+              : `${state.levelTileCount} 张 · 三个同款`;
     }
 
     const canUseTools = state.phase === "playing" && !state.busy && (!dom.galleryOverlay || dom.galleryOverlay.hidden);
+    const canBuyUndo = meta.coins >= COIN_TOOL_COST.undo;
+    const canBuyShuffle = meta.coins >= COIN_TOOL_COST.shuffle;
     dom.undoCount.textContent = String(state.undos);
     dom.shuffleCount.textContent = String(state.shuffles);
-    dom.undoBtn.disabled = !canUseTools || state.undos <= 0 || state.undoStack.length === 0;
-    dom.shuffleBtn.disabled = !canUseTools || state.shuffles <= 0 || boardCount() < 3;
+    dom.undoBtn.disabled = !canUseTools || (state.undos <= 0 && !canBuyUndo) || state.undoStack.length === 0;
+    dom.shuffleBtn.disabled = !canUseTools || (state.shuffles <= 0 && !canBuyShuffle) || boardCount() < 3;
+    dom.undoBtn.classList.toggle("is-coin-buy", state.undos <= 0 && canBuyUndo);
+    dom.shuffleBtn.classList.toggle("is-coin-buy", state.shuffles <= 0 && canBuyShuffle);
     document.body.dataset.lens = String(state.mods.lens || 0);
     updatePeekUI();
     updateNightUI();
@@ -3414,8 +3915,11 @@
     state.maxCombo = Math.max(state.maxCombo, combo);
     state.comboExpiresAt = performance.now() + 5200 + state.mods.combo * 4000;
     state.matches += 1;
+    meta.coins += 1;
+    saveMeta();
     state.charge = Math.min(chargeTarget(), state.charge + 1);
     addScore(gain, centers[1][0], centers[1][1] - 12, "#fff2b5");
+    floatScore("◎ +1", centers[1][0] + 36, centers[1][1] - 30, "#fff2b5");
     showCombo(combo);
 
     updateHUD();
@@ -3536,11 +4040,22 @@
     state.levelScore = Math.max(0, Math.round(state.score - state.levelStartScore));
     state.levelYield = Math.max(1, Math.floor(state.levelScore / 55) + meta.stage * 2);
     meta.stardust += state.levelYield;
+    const storyIndex = meta.clears || 0;
+    meta.clears = storyIndex + 1;
     saveMeta();
     if (typeof renderPlanetPanel === "function") renderPlanetPanel();
 
-    await wait(520);
-    showResult("win");
+    await wait(420);
+    const beat = STORY_BEATS[storyIndex]
+      || STORY_POOL[Math.max(0, storyIndex - STORY_BEATS.length) % STORY_POOL.length]
+      || STORY_BEATS[0];
+    const clearLore = beat.map((line) => `「${line}」`);
+    startStory(clearLore, () => showResult("win"), {
+      level: `LEVEL ${String(state.level).padStart(2, "0")} / CLEAR`,
+      title: "整塔清空",
+      enter: "看看战果",
+      wipe: false
+    });
   }
 
   async function gameOver() {
@@ -3577,8 +4092,26 @@
     dom.resultScore.textContent = levelScore.toLocaleString("zh-CN");
     dom.resultBest.textContent = Math.max(state.best, Math.round(state.score)).toLocaleString("zh-CN");
     dom.resultCombo.textContent = `×${state.maxCombo || 0}`;
+    if (dom.resultLore) {
+      if (win) {
+        dom.resultLore.hidden = true;
+      } else {
+        const line = FAIL_LORE[state.level % FAIL_LORE.length];
+        dom.resultLore.innerHTML = `<span class="result-lore-who">小行星</span><span class="result-lore-line">「${line}」</span>`;
+        dom.resultLore.hidden = false;
+      }
+    }
     dom.resultPrimary.innerHTML = win ? "继续叠塔 <i>→</i>" : "再试一次 <i>→</i>";
     dom.resultSecondary.textContent = "回主菜单";
+
+    if (dom.resultRevive) {
+      const canRevive = !win && !state.revived;
+      dom.resultRevive.hidden = !canRevive;
+      dom.resultRevive.disabled = meta.stardust < REVIVE_COST;
+      dom.resultRevive.innerHTML = meta.stardust >= REVIVE_COST
+        ? `复活 · ✦ ${REVIVE_COST}<small>清掉收集盘 3 格，接着打</small>`
+        : `复活 · ✦ ${REVIVE_COST}<small>星尘还差 ${REVIVE_COST - Math.round(meta.stardust)}</small>`;
+    }
     if (dom.resultYield) {
       if (win && state.levelBreakdown) {
         const b = state.levelBreakdown;
@@ -3615,6 +4148,56 @@
     audio.ui();
     state.score = state.levelStartScore;
     buildLevel(state.level);
+  }
+
+  function revive() {
+    if (state.resultMode !== "lose" || state.revived) return;
+    if (meta.stardust < REVIVE_COST) {
+      showToast(`复活要 ${REVIVE_COST} 星尘，还差 ${REVIVE_COST - Math.round(meta.stardust)}`, 2000);
+      return;
+    }
+    meta.stardust -= REVIVE_COST;
+    saveMeta();
+    renderPlanetPanel();
+    hideResult();
+    state.revived = true;
+
+    const strip = Math.min(3, state.tray.length);
+    if (strip > 0) {
+      for (const id of state.tray.slice(-strip)) {
+        const tile = byId(id);
+        if (tile) tile.place = "cleared";
+        const el = state.trayEls.get(id);
+        if (el) el.remove();
+        state.trayEls.delete(id);
+      }
+      state.tray = state.tray.slice(0, state.tray.length - strip);
+    }
+
+    layoutTray();
+    state.phase = "playing";
+    state.busy = false;
+    state.combo = 0;
+    state.comboExpiresAt = 0;
+    dom.trayShell.classList.remove("is-danger");
+    computeBlocked(true);
+    updateTrayUI();
+    updateHUD();
+    audio.levelUp();
+    showToast(`复活成功 · 收集盘清掉 ${strip} 格`, 1900);
+    scheduleHint();
+  }
+
+  function buyTool(kind) {
+    const cost = COIN_TOOL_COST[kind];
+    if (!cost || meta.coins < cost) return false;
+    meta.coins -= cost;
+    if (kind === "undo") state.undos += 1;
+    else state.shuffles += 1;
+    saveMeta();
+    updateHUD();
+    showToast(`花 ${cost} 金币续了 1 次${kind === "undo" ? "撤回" : "洗牌"}`, 1600);
+    return true;
   }
 
   function goHome() {
@@ -3702,8 +4285,10 @@
   function undo() {
     if (state.phase !== "playing" || state.busy) return;
     if (state.undos <= 0) {
-      showToast("撤回次数用完啦，下次轻一点。", 1600);
-      return;
+      if (!buyTool("undo")) {
+        showToast(`撤回用完啦 · ${COIN_TOOL_COST.undo} 金币可以续一次`, 1900);
+        return;
+      }
     }
     if (!state.undoStack.length) {
       showToast("还没有可以撤回的一步。", 1600);
@@ -3730,8 +4315,10 @@
   async function shuffleBoard() {
     if (state.phase !== "playing" || state.busy) return;
     if (state.shuffles <= 0) {
-      showToast("洗牌机会用完啦，靠眼力吧！", 1600);
-      return;
+      if (!buyTool("shuffle")) {
+        showToast(`洗牌用完啦 · ${COIN_TOOL_COST.shuffle} 金币可以续一次`, 1900);
+        return;
+      }
     }
     const board = state.tiles.filter((tile) => tile.place === "board");
     if (board.length < 3) return;
@@ -3869,6 +4456,16 @@
     }
 
     audio.boot();
+    // 序章只在第一次开局时演一遍，之后直接进牌局。
+    if (meta.introSeen) {
+      runDarkWipe(() => {
+        dom.startOverlay.hidden = true;
+        enterGameplay();
+      });
+      return;
+    }
+    meta.introSeen = true;
+    saveMeta();
     runDarkWipe(() => beginIntro());
   }
 
@@ -3911,6 +4508,25 @@
     }
   }
 
+  let storyLines = INTRO_LINES.slice();
+  let storyNext = null;
+  let storyWipe = true;
+
+  function startStory(lines, onDone, options = {}) {
+    storyLines = (lines || []).slice();
+    storyNext = typeof onDone === "function" ? onDone : null;
+    storyWipe = options.wipe !== false;
+    if (dom.introLevel) dom.introLevel.textContent = options.level || "LEVEL 01 / 美食塔";
+    if (dom.introTitle) dom.introTitle.textContent = options.title || "美食塔";
+    if (dom.introEnter) {
+      const label = dom.introEnter.querySelector("span");
+      if (label) label.textContent = options.enter || "进入第 1 关";
+    }
+    dom.introOverlay.hidden = false;
+    resetIntroUI();
+    state.introTimer = window.setTimeout(() => typeIntroLine(0), 320);
+  }
+
   function resetIntroUI() {
     clearTimeout(state.introTimer);
     state.introTyping = false;
@@ -3922,19 +4538,17 @@
     dom.introArrow.classList.add("is-off");
     dom.introEnter.hidden = true;
     dom.skipIntro.disabled = false;
-    dom.introCounter.textContent = `1 / ${INTRO_LINES.length}`;
+    dom.introCounter.textContent = `1 / ${Math.max(1, storyLines.length)}`;
   }
 
   function beginIntro() {
     dom.startOverlay.hidden = true;
-    dom.introOverlay.hidden = false;
-    resetIntroUI();
-    state.introTimer = window.setTimeout(() => typeIntroLine(0), 320);
+    startStory(INTRO_LINES, enterGameplay, { level: "LEVEL 01 / 美食塔", title: "美食塔", enter: "进入第 1 关", wipe: true });
   }
 
   function typeIntroLine(index) {
     if (state.transitioning) return;
-    if (index >= INTRO_LINES.length) {
+    if (index >= storyLines.length) {
       finishIntro();
       return;
     }
@@ -3946,10 +4560,10 @@
     dom.introText.classList.add("is-typing");
     dom.introArrow.classList.add("is-off");
     dom.introEnter.hidden = true;
-    dom.introCounter.textContent = `${index + 1} / ${INTRO_LINES.length}`;
+    dom.introCounter.textContent = `${index + 1} / ${Math.max(1, storyLines.length)}`;
     audio.introLine();
 
-    const line = INTRO_LINES[index];
+    const line = storyLines[index] || "";
     const tick = () => {
       if (!state.introTyping || state.transitioning) return;
       state.introChar += 1;
@@ -3971,10 +4585,10 @@
     if (!state.introTyping) return;
     state.introTyping = false;
     clearTimeout(state.introTimer);
-    const line = INTRO_LINES[state.introLineIndex] || "";
+    const line = storyLines[state.introLineIndex] || "";
     dom.introText.textContent = line;
     dom.introText.classList.remove("is-typing");
-    if (state.introLineIndex >= INTRO_LINES.length - 1) {
+    if (state.introLineIndex >= storyLines.length - 1) {
       dom.introArrow.classList.add("is-off");
       dom.introEnter.hidden = false;
     } else {
@@ -3988,7 +4602,7 @@
       finishIntroTyping();
       return;
     }
-    if (state.introLineIndex < INTRO_LINES.length - 1) {
+    if (state.introLineIndex < storyLines.length - 1) {
       typeIntroLine(state.introLineIndex + 1);
       return;
     }
@@ -4072,11 +4686,22 @@
     dom.skipIntro.disabled = true;
     dom.introEnter.hidden = true;
     dom.introArrow.classList.add("is-off");
-    audio.wipe();
+    const next = storyNext;
+    storyNext = null;
 
+    // 通关后的剧情不做过场遮罩，收起来直接看战果。
+    if (!storyWipe) {
+      dom.introOverlay.hidden = true;
+      state.transitioning = false;
+      if (next) next();
+      return;
+    }
+
+    audio.wipe();
     runDarkWipe(() => {
       dom.introOverlay.hidden = true;
-      enterGameplay();
+      if (next) next();
+      else enterGameplay();
     });
   }
 
@@ -4129,9 +4754,12 @@
       dom.tiles.style.transformOrigin = "0 0";
     } else {
       dom.tiles.style.transform = "";
-      const scale = Math.min((width - 18) / 790, (height - 18) / 790, 1.22);
+      const cardW = dom.gameCard ? dom.gameCard.offsetWidth || 760 : 760;
+      const cardH = dom.gameCard ? dom.gameCard.offsetHeight || 845 : 845;
+      const scale = Math.min((width - 18) / (cardW + 18), (height - 18) / (cardH + 18), 1.22);
       dom.stage.style.transform = `scale(${Math.max(0.28, scale)})`;
     }
+    sizeTray();
   }
 
   /* ---------------------------------------------------------
@@ -4225,6 +4853,16 @@
     dom.relicPrev?.addEventListener("click", () => changeRelicPage(-1));
     dom.relicNext?.addEventListener("click", () => changeRelicPage(1));
     dom.planetPanel?.addEventListener("pointermove", onPlanetPointerMove);
+    dom.saveBtn?.addEventListener("click", openSavePanel);
+    dom.bootSaveBtn?.addEventListener("click", openSavePanel);
+    dom.saveClose?.addEventListener("click", closeSavePanel);
+    dom.saveOverlay?.addEventListener("click", (event) => {
+      if (event.target === dom.saveOverlay) closeSavePanel();
+    });
+    dom.saveCopy?.addEventListener("click", copySaveCode);
+    dom.saveImport?.addEventListener("click", submitSaveCode);
+    dom.saveDownload?.addEventListener("click", downloadSave);
+    dom.saveReset?.addEventListener("click", resetSave);
     dom.shopCards?.forEach((card) => card.addEventListener("click", () => buyUpgrade(card.dataset.upgrade)));
     dom.relicShelf?.addEventListener("click", (event) => {
       const card = event.target.closest("[data-relic]");
@@ -4255,10 +4893,13 @@
       if (event.target.closest("button")) return;
       advanceIntro();
     });
-    dom.resultPrimary.addEventListener("click", () => {
-      if (state.resultMode === "win") nextLevel();
-      else retryLevel();
-    });
+    if (dom.resultPrimary) {
+      dom.resultPrimary.addEventListener("click", () => {
+        if (state.resultMode === "win") nextLevel();
+        else retryLevel();
+      });
+    }
+    dom.resultRevive?.addEventListener("click", revive);
     dom.resultSecondary.addEventListener("click", goHome);
     document.addEventListener("keydown", (event) => {
       if (!dom.introOverlay.hidden) {
@@ -4272,6 +4913,10 @@
           advanceIntro();
           return;
         }
+      }
+      if (event.key === "Escape" && dom.saveOverlay && !dom.saveOverlay.hidden) {
+        closeSavePanel();
+        return;
       }
       if (event.key === "Escape" && dom.planetOverlay && !dom.planetOverlay.hidden) {
         closePlanet();
@@ -4287,7 +4932,8 @@
           !dom.startOverlay.hidden ||
           !dom.introOverlay.hidden ||
           !dom.galleryOverlay.hidden ||
-          (dom.planetOverlay && !dom.planetOverlay.hidden)
+          (dom.planetOverlay && !dom.planetOverlay.hidden) ||
+          (dom.saveOverlay && !dom.saveOverlay.hidden)
         ) return;
         undo();
       }
@@ -4305,6 +4951,12 @@
       if (!document.hidden && audio.ctx && audio.ctx.state === "suspended") {
         audio.ctx.resume().catch(() => {});
       }
+      if (document.hidden) saveMeta();
+    });
+    window.addEventListener("pagehide", () => saveMeta());
+    window.addEventListener("storage", (event) => {
+      if (!event.key || (event.key !== SAVE_KEY && event.key !== SAVE_MIRROR_KEY)) return;
+      syncExternalSave(event.newValue);
     });
   }
 
@@ -4338,6 +4990,16 @@
 
     buildLevel(1, { preview: true });
     planetEngine.init(dom.planetCanvas);
+
+    if (!SaveStore.ctx.local && !SaveStore.ctx.cookie) {
+      window.setTimeout(() => {
+        showToast("这台浏览器禁止本地存档：请到「行星 → 存档」复制存档码保存进度", 6200);
+      }, 1600);
+    } else if (SaveStore.ctx.migrated) {
+      window.setTimeout(() => showToast("旧存档已升级到新版存档系统", 2600), 1200);
+    } else if (SaveStore.ctx.restoredFrom) {
+      window.setTimeout(() => showToast(`存档已从${SaveStore.ctx.restoredFrom}恢复`, 2600), 1200);
+    }
 
     if (params.has("autostart")) {
       setTimeout(() => {
@@ -4374,6 +5036,7 @@
       state.fast = Boolean(value);
       document.body.classList.toggle("is-fast", state.fast);
     },
+    save: () => { saveMeta(); return buildSaveCode(); },
     fit: fitStage
   };
 
