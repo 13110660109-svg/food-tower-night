@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -75,6 +75,13 @@
             <span class="board-label"><i class="live-dot"></i><em id="boardModeLabel">经典</em> · 顶层 <b id="topCount">0</b></span>
             <span class="board-tip" id="boardTip">随机叠塔 · 三个同款</span>
           </div>
+          <div class="goal-row" id="goalRow" title="它的血条；你三消的分数就是伤害">
+            <span id="goalLabel">BOSS</span>
+            <div class="goal-bar"><i id="goalFill"></i></div>
+            <b id="goalValue">0 / 0</b>
+            <em id="selfHp">100</em>
+          </div>
+          <div class="rule-row" id="ruleRow" hidden></div>
           <div class="board" id="board">
             <div class="board-aura" aria-hidden="true"></div>
             <div class="board-dots" aria-hidden="true"></div>
@@ -155,6 +162,9 @@
         </button>
         <button class="boot-btn boot-btn-ghost" id="bootPlanetBtn" type="button">
           <span>行星</span><b>◉</b>
+        </button>
+        <button class="boot-btn boot-btn-ghost" id="bootSpireBtn" type="button">
+          <span>深空厨房</span><b>†</b>
         </button>
       </div>
 
@@ -284,6 +294,20 @@
             <span class="planet-upgrade-name">广角镜片<small>探照半径永久 +12</small></span>
             <span class="planet-upgrade-meta"><i>0 / 2</i><em>✦ 220</em></span>
           </button>
+
+          <div class="planet-supply">
+            <h3>本局补给 <small>金币</small></h3>
+            <button class="planet-supply-btn" data-supply="undo" type="button">
+              <span>撤回 +1</span><em>◎ 40</em>
+            </button>
+            <button class="planet-supply-btn" data-supply="shuffle" type="button">
+              <span>洗牌 +1</span><em>◎ 60</em>
+            </button>
+            <button class="planet-supply-btn" data-supply="peek" type="button">
+              <span>透视 +1</span><em>◎ 80</em>
+            </button>
+            <p class="planet-supply-tip" id="supplyTip">对局中打开才能补给</p>
+          </div>
         </aside>
 
         <div class="planet-center">
@@ -351,8 +375,11 @@
   </div>
 
   <script src="game.js?v=20261211a"></script>
+<script src="spire.js?v=20261212a"></script>
 </body>
 </html>
+
+
 
 
 

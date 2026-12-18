@@ -1173,6 +1173,9 @@
     levelBreakdown: null,
     spawnUntil: 0,
     spawnTimer: 0,
+    timeLimit: 0,
+    timeDeadline: 0,
+    timedTimer: 0,
     toastTimer: 0,
     hintTimer: 0,
     fast: params.has("fast"),
@@ -1186,7 +1189,7 @@
     introChar: 0,
     transitioning: false,
     gameplayStarted: false,
-    mode: params.get("mode") === "night" ? "night" : params.get("mode") === "spotlight" ? "spotlight" : params.get("mode") === "easy" ? "easy" : "classic",
+    mode: params.get("mode") === "night" ? "night" : params.get("mode") === "spotlight" ? "spotlight" : params.get("mode") === "easy" ? "easy" : params.get("mode") === "timed" ? "timed" : "classic",
     cursor: { x: -1000, y: -1000, active: false, moved: false, nx: 0, ny: 0, clientX: -1000, clientY: -1000 },
     lightRAF: 0,
     lightLastFrame: 0,
@@ -1218,10 +1221,33 @@
     spotlightY: -999,
     spotlightInside: false,
     spotlightRadius: 150,
+    nightStreak: 0,
+    nightRoundMisses: 0,
+    spotCharge: 0,
+    spotRevealUntil: 0,
     matches: 0,
     nextUpgrade: 6,
     perks: [],
     pendingPerks: [],
+    runCards: [],
+    runGains: {},
+    recipeNext: null,
+    rules: [],
+    lastRules: [],
+    ruleCap: 0,
+    ruleGoal: 1,
+    ruleLayers: 0,
+    runDepth: 1,
+    nodeType: "fight",
+    nodeGoalMult: 1,
+    runWon: false,
+    bossHp: 0,
+    bossMax: 0,
+    selfHp: 100,
+    selfMax: 100,
+    attackCount: 0,
+    bossAtk: 12,
+    bossName: "饿肚子的小行星",
     mods: { lights: 0, battery: 0, pulse: 0, combo: 0, score: 0, echo: 0, lens: 0 },
     layerStats: { unique: 0, total: 0, diversity: 0, minDiversity: 0 }
   };
@@ -1258,16 +1284,143 @@
   ];
 
   const PERKS = [
-    { id: "wide", symbol: "◉", name: "广角灯芯", description: "同时多照亮 1 张顶层牌，比较起来更从容。", can: () => state.mods.lights < 3, apply: () => { state.mods.lights += 1; } },
-    { id: "pocket", symbol: "⊞", name: "弹性口袋", description: "收集盘增加 1 格，容错更从容。", can: () => state.traySize < 9, apply: () => { state.traySize += 1; buildTraySlots(); layoutTray(); } },
-    { id: "battery", symbol: "ϟ", name: "高能电池", description: "光爆充能需求减少 1，立即补满。", can: () => state.mods.battery < 2, apply: () => { state.mods.battery += 1; state.charge = chargeTarget(); } },
-    { id: "afterglow", symbol: "✺", name: "长明光爆", description: "光爆全亮延长 5 秒，立即充满一次。", can: () => state.mods.pulse < 2, apply: () => { state.mods.pulse += 1; state.charge = chargeTarget(); } },
-    { id: "rewind", symbol: "↶", name: "时光糖", description: "增加 2 次撤回和 1 次洗牌。", can: () => true, apply: () => { state.undos += 2; state.shuffles += 1; } },
-    { id: "shuffle", symbol: "⤨", name: "再洗一次", description: "本关额外获得 2 次洗牌。", can: () => state.shuffles < 5, apply: () => { state.shuffles += 2; } },
-    { id: "lens", symbol: "◎", name: "广角镜片", description: "经典：下一层图标更清楚；探照：光圈半径 +28。", can: () => (state.mode === "classic" || state.mode === "spotlight") && state.mods.lens < 2, apply: () => { state.mods.lens += 1; state.spotlightRadius = 150 + meta.upgrades.lens * 12 + state.mods.lens * 28; } },
+    { id: "pocket", symbol: "⊞", name: "弹性口袋", description: "收集盘增加 1 格，容错更从容。", can: () => state.traySize < (state.mode === "easy" ? 11 : 9), apply: () => { state.traySize += 1; buildTraySlots(); layoutTray(); } },
+    { id: "rewind", symbol: "↶", name: "时光糖", description: "撤回 +2、洗牌 +1。", can: () => true, apply: () => { state.undos += 2; state.shuffles += 1; } },
+    { id: "shuffle", symbol: "⤨", name: "再洗一次", description: "本关额外获得 2 次洗牌。", can: () => state.shuffles < 6, apply: () => { state.shuffles += 2; } },
+    { id: "score", symbol: "✧", name: "风味加成", description: "本关三消得分 +12%，可叠加。", can: () => state.mods.score < 1.2, apply: () => { state.mods.score += 0.12; } },
+    { id: "combo", symbol: "❖", name: "连击延时", description: "连击窗口 +2 秒，可叠加。", can: () => state.mods.combo < 3, apply: () => { state.mods.combo += 1; } },
+    { id: "wide", symbol: "◉", name: "广角灯芯", description: "同时多照亮 1 张牌，比较起来更从容。", can: () => state.mode === "night" && state.mods.lights < 3, apply: () => { state.mods.lights += 1; } },
+    { id: "battery", symbol: "ϟ", name: "高能电池", description: "光爆充能需求减少 1，立即补满。", can: () => state.mode === "night" && state.mods.battery < 2, apply: () => { state.mods.battery += 1; state.charge = chargeTarget(); } },
+    { id: "afterglow", symbol: "✺", name: "长明光爆", description: "光爆全亮延长 5 秒，立即充满一次。", can: () => state.mode === "night" && state.mods.pulse < 2, apply: () => { state.mods.pulse += 1; state.charge = chargeTarget(); } },
+    { id: "echo", symbol: "◌", name: "记忆余光", description: "换束后，之前照亮的牌多留 0.8 秒。", can: () => state.mode === "night" && state.mods.echo < 1600, apply: () => { state.mods.echo += 800; } },
+    { id: "lens", symbol: "◎", name: "广角镜片", description: "下一层图标更清楚，看得更远。", can: () => (state.mode === "classic" || state.mode === "spotlight") && state.mods.lens < 2, apply: () => { state.mods.lens += 1; state.spotlightRadius = spotlightBaseRadius() + state.mods.lens * 28; } },
     { id: "peek", symbol: "✦", name: "一次性透视", description: "获得 1 次透视，可短暂查看下一层图标。", can: () => state.mode === "classic", apply: () => { state.peekCharges += 1; updatePeekUI(); } },
-    { id: "echo", symbol: "◌", name: "记忆余光", description: "换束后，之前照亮的牌多留 0.8 秒。", can: () => state.mode === "night" && state.mods.echo < 1600, apply: () => { state.mods.echo += 800; } }
+    { id: "reach", symbol: "⌖", name: "探照增程", description: "探照光圈半径 +40。", can: () => state.mode === "spotlight", apply: () => { state.mods.lens += 1; state.spotlightRadius = spotlightBaseRadius() + state.mods.lens * 40; } }
   ];
+
+  // 每个模式只发自己用得上的增益卡，避免出现"选了没反应"的卡。
+  const PERK_POOL = {
+    classic: ["peek", "lens", "pocket", "rewind", "shuffle", "score", "combo"],
+    easy: ["pocket", "rewind", "shuffle", "score", "combo"],
+    night: ["wide", "battery", "afterglow", "echo", "pocket", "rewind", "shuffle", "score"],
+    spotlight: ["reach", "lens", "pocket", "rewind", "shuffle", "score", "combo"],
+    timed: ["pocket", "rewind", "shuffle", "score", "combo"]
+  };
+
+  function spotlightBaseRadius() {
+    return 150 + meta.upgrades.lens * 12;
+  }
+
+  function pickLevelRules(level) {
+    if (level <= 1) return [];
+    const info = NODE_INFO[state.nodeType] || NODE_INFO.fight;
+    if (!info.rules) return [];
+    const pool = LEVEL_RULES.filter((rule) => !(state.lastRules || []).includes(rule.id));
+    const picks = shuffle(pool).slice(0, info.rules);
+    state.lastRules = picks.map((rule) => rule.id);
+    return picks;
+  }
+
+  /* 局内配方卡（小丑牌式）：每清一关抽一张，整局叠加，越叠越强。 */
+  const RECIPES = [
+    { id: "chili", symbol: "✹", name: "辣椒粉", tag: "火", kind: "flat", value: 30, grow: 4, desc: "每次三消 +30 分，每触发一次永久 +4。" },
+    { id: "hotpot", symbol: "♨", name: "火锅底料", tag: "火", kind: "combo", value: 0.2, grow: 0.03, desc: "连击 ≥3 时 ×1.2，每触发一次永久 +0.03。" },
+    { id: "skewer", symbol: "≡", name: "烤串", tag: "火", kind: "synergy", value: 12, grow: 2, desc: "每多一张火系配方 +12 分，每触发一次 +2。" },
+    { id: "broth", symbol: "◒", name: "高汤", tag: "鲜", kind: "empty", value: 12, grow: 2, desc: "收集盘每空 1 格 +12 分，每触发一次 +2。" },
+    { id: "kelp", symbol: "≋", name: "海带", tag: "鲜", kind: "layer", value: 7, grow: 1, desc: "三消中每高一层 +7 分，每触发一次 +1。" },
+    { id: "lemon", symbol: "✧", name: "柠檬", tag: "鲜", kind: "time", value: 0.12, grow: 0.02, desc: "本关用时 <120 秒时 ×1.12，每触发一次 +0.02。" },
+    { id: "ice", symbol: "❄", name: "冰糖", tag: "甜", kind: "coin", value: 1, grow: 0, desc: "每次三消额外 +1 金币。" },
+    { id: "cream", symbol: "☁", name: "奶油", tag: "甜", kind: "coin", value: 2, grow: 0, desc: "每次三消额外 +2 金币。" },
+    { id: "cocoa", symbol: "◆", name: "可可", tag: "甜", kind: "mult", value: 0.1, grow: 0.02, desc: "所有三消 ×1.1，每触发一次永久 +0.02。" },
+    { id: "knife", symbol: "†", name: "主厨刀", tag: "工", kind: "flat", value: 22, grow: 3, desc: "每次三消 +22 分，每触发一次永久 +3。" },
+    { id: "timer", symbol: "◷", name: "秒表", tag: "工", kind: "combo2", value: 18, grow: 3, desc: "连击 ≥2 时 +18 分，每触发一次 +3。" },
+    { id: "ladle", symbol: "◔", name: "汤勺", tag: "工", kind: "mult", value: 0.06, grow: 0.015, desc: "所有三消 ×1.06，每触发一次永久 +0.015。" },
+    { id: "salt", symbol: "⁂", name: "海盐", tag: "鲜", kind: "flat", value: 16, grow: 2, desc: "每次三消 +16 分，每触发一次 +2。" },
+    { id: "sugar", symbol: "⁕", name: "糖霜", tag: "甜", kind: "synergy", value: 10, grow: 2, desc: "每多一张甜系配方 +10 分，每触发一次 +2。" }
+  ];
+  const RECIPE_MAX = 8;
+
+  /* 一局 8 站：普通战斗 / 精英（2 条规则、目标更高）/ 商店 / 事件，第 8 站固定 boss */
+  const RUN_LENGTH = 8;
+  const NODE_INFO = {
+    fight: { icon: "⚔", name: "普通战斗", desc: "1 条规则 · 正常目标", goal: 1, rules: 1 },
+    elite: { icon: "☠", name: "精英", desc: "2 条规则 · 目标 ×1.5 · 多给金币", goal: 1.5, rules: 2 },
+    shop: { icon: "◎", name: "补给站", desc: "花金币买配方卡", goal: 1, rules: 0 },
+    event: { icon: "✧", name: "事件", desc: "三选一，有赚有赔", goal: 1, rules: 0 },
+    boss: { icon: "♛", name: "BOSS", desc: "3 条规则 · 目标 ×1.8", goal: 1.8, rules: 3 }
+  };
+
+  /* 每关规则：一条就能改打法，第 4/8 关叠两条 */
+  const LEVEL_RULES = [
+    { id: "narrow", name: "窄盘", desc: "收集盘少 1 格", apply: () => { state.traySize = Math.max(5, state.traySize - 1); } },
+    { id: "tight", name: "手紧", desc: "同屏可点少 2 张", apply: () => { state.ruleCap = (state.ruleCap || 0) - 2; } },
+    { id: "noshuffle", name: "禁洗", desc: "本关没有洗牌", apply: () => { state.shuffles = 0; } },
+    { id: "noundo", name: "禁撤", desc: "本关没有撤回", apply: () => { state.undos = 0; } },
+    { id: "fast", name: "断火", desc: "连击窗口少 2 秒", apply: () => { state.mods.combo -= 2; } },
+    { id: "longcombo", name: "久火", desc: "连击窗口 +3 秒，但目标 ×1.2", apply: () => { state.mods.combo += 3; state.ruleGoal = (state.ruleGoal || 1) * 1.2; } },
+    { id: "highbar", name: "高标", desc: "目标 ×1.3，但收集盘 +1 格", apply: () => { state.ruleGoal = (state.ruleGoal || 1) * 1.3; state.traySize += 1; } },
+    { id: "shallow", name: "矮塔", desc: "少一层，但目标 ×1.15", apply: () => { state.ruleLayers = -1; state.ruleGoal = (state.ruleGoal || 1) * 1.15; } }
+  ];
+
+  function recipeScore(matchedTiles, combo) {
+    let flat = 0;
+    let mult = 1;
+    let coins = 0;
+    const cards = state.runCards.map((id) => RECIPES.find((item) => item.id === id)).filter(Boolean);
+    if (!cards.length) return { flat, mult, coins };
+    if (!state.runGains) state.runGains = {};
+    const gains = state.runGains;
+    const tags = {};
+    for (const recipe of cards) tags[recipe.tag] = (tags[recipe.tag] || 0) + 1;
+    const maxLayer = matchedTiles.reduce((max, tile) => Math.max(max, tile.layer), 0);
+    const elapsed = (performance.now() - state.levelStartTime) / 1000;
+    const fired = [];
+    for (const recipe of cards) {
+      const value = recipe.value + (gains[recipe.id] || 0);
+      let did = false;
+      if (recipe.kind === "flat") {
+        flat += value;
+        did = true;
+      } else if (recipe.kind === "mult") {
+        mult += value;
+        did = true;
+      } else if (recipe.kind === "combo") {
+        if (combo >= 3) {
+          mult += value;
+          did = true;
+        }
+      } else if (recipe.kind === "combo2") {
+        if (combo >= 2) {
+          flat += value;
+          did = true;
+        }
+      } else if (recipe.kind === "layer") {
+        flat += (maxLayer + 1) * value;
+        did = true;
+      } else if (recipe.kind === "empty") {
+        flat += Math.max(0, state.traySize - state.tray.length) * value;
+        did = true;
+      } else if (recipe.kind === "time") {
+        if (elapsed < 120) {
+          mult += value;
+          did = true;
+        }
+      } else if (recipe.kind === "coin") {
+        coins += value;
+        did = true;
+      } else if (recipe.kind === "synergy") {
+        const extra = Math.max(0, (tags[recipe.tag] || 0) - 1);
+        if (extra > 0) {
+          flat += extra * value;
+          did = true;
+        }
+      }
+      if (did && recipe.grow) fired.push(recipe);
+    }
+    // 触发即成长：这张卡下一关就更强（小丑牌的滚雪球感）
+    for (const recipe of fired) gains[recipe.id] = (gains[recipe.id] || 0) + recipe.grow;
+    return { flat: Math.round(flat), mult, coins };
+  }
 
   const byId = (id) => state.tileMap.get(id);
   const typeOf = (tile) => TYPES[tile.type];
@@ -1330,7 +1483,7 @@
     const layerCounts = new Map();
     // Jittered 7x4 cloud of anchors; every mode draws its layers from it.
     const anchors = [];
-    for (let i = 0; i < 28; i += 1) {
+    for (let i = 0; i < 32; i += 1) {
       let best = null;
       for (let attempt = 0; attempt < 30; attempt += 1) {
         const candidate = {
@@ -1349,23 +1502,33 @@
 
     const classic = state.mode === "classic";
     const easy = state.mode === "easy";
+    const timed = state.mode === "timed";
     const memory = state.mode === "night";
     const plan = [];
 
     if (memory) {
       for (let layer = 0; layer < 12; layer += 1) plan.push(8);
-    } else if (classic || easy) {
+    } else if (classic || easy || timed) {
       // 120 cards, split across a random number of layers, small top layer.
-      const layerTotal = classic ? randInt(6, 8) : randInt(5, 6);
-      const topCount = classic ? 8 : 10;
+      // 每层张数也随机（不是均匀摊开），否则每次塔的形状都一样。
+      const layerTotal = Math.max(5, (timed ? randInt(6, 7) : classic ? randInt(6, 8) : randInt(5, 6)) + (state.ruleLayers || 0));
+      const topCount = timed ? randInt(9, 11) : classic ? randInt(8, 10) : randInt(9, 11);
       const lower = layerTotal - 1;
-      const base = Math.floor((120 - topCount) / lower);
-      let extra = (120 - topCount) % lower;
-      for (let layer = 0; layer < lower; layer += 1) {
-        plan.push(base + (extra > 0 ? 1 : 0));
-        if (extra > 0) extra -= 1;
+      const minPer = 12;
+      const maxPer = 32;
+      // 随机分配每层张数：先给每层保底，再把余量随机塞进去（保证总数正好 120）
+      const counts = new Array(lower).fill(minPer);
+      let extra = 120 - topCount - lower * minPer;
+      let guard = 0;
+      while (extra > 0 && guard < 6000) {
+        guard += 1;
+        const index = randInt(0, lower - 1);
+        if (counts[index] < maxPer || counts.every((count) => count >= maxPer)) {
+          counts[index] += 1;
+          extra -= 1;
+        }
       }
-      plan.push(topCount);
+      plan.push(...counts, topCount);
     } else {
       const layerTotal = randInt(6, 7);
       for (let layer = 0; layer < layerTotal; layer += 1) {
@@ -1565,6 +1728,12 @@
     dom.level = $("#levelValue");
     dom.remaining = $("#remainingValue");
     dom.topCount = $("#topCount");
+    dom.goalRow = $("#goalRow");
+    dom.goalFill = $("#goalFill");
+    dom.goalValue = $("#goalValue");
+    dom.goalLabel = $("#goalLabel");
+    dom.selfHp = $("#selfHp");
+    dom.ruleRow = $("#ruleRow");
     dom.boardModeLabel = $("#boardModeLabel");
     dom.boardTip = $("#boardTip");
     dom.soundBtn = $("#soundBtn");
@@ -1590,6 +1759,7 @@
     dom.peekCount = $("#peekCount");
     dom.planetBtn = $("#planetBtn");
     dom.bootPlanetBtn = $("#bootPlanetBtn");
+    dom.bootSpireBtn = $("#bootSpireBtn");
     dom.resultPlanetBtn = $("#resultPlanetBtn");
     dom.planetOverlay = $("#planetOverlay");
     dom.planetClose = $("#planetClose");
@@ -1626,6 +1796,8 @@
     dom.saveReset = $("#saveReset");
     dom.saveHint = $("#saveHint");
     dom.shopCards = $$(".planet-upgrade");
+    dom.supplyBtns = $$(".planet-supply-btn");
+    dom.supplyTip = $("#supplyTip");
     dom.startOverlay = $("#startOverlay");
     dom.startBest = $("#startBest");
     dom.bootLore = $("#bootLore");
@@ -1699,7 +1871,8 @@
       <button type="button" data-mode="classic">✧ 经典叠塔</button>
       <button type="button" data-mode="easy">◐ 简单模式</button>
       <button type="button" data-mode="night">◉ 夜航记忆</button>
-      <button type="button" data-mode="spotlight">⌖ 鼠标探照</button>`;
+      <button type="button" data-mode="spotlight">⌖ 鼠标探照</button>
+      <button type="button" data-mode="timed">⏱ 限时冲刺</button>`;
     const modeDesc = document.createElement("p");
     modeDesc.className = "mode-desc";
     modeDesc.id = "modeDesc";
@@ -1791,7 +1964,9 @@
             ? "鼠标照到哪里，哪里才出现图标"
             : state.mode === "easy"
               ? "120 张牌 · 5–6 层 · 9 格收集盘，随便点都能消"
-              : "看清顶层，收集三个同款";
+              : state.mode === "timed"
+                ? "90 秒倒计时 · 能消多少算多少"
+                : "看清顶层，收集三个同款";
     }
     if (!dom.nightToolbar) return;
     dom.nightToolbar.hidden = !night;
@@ -1816,7 +1991,7 @@
       : roundTotal
         ? state.peekActive
           ? `第 ${roundNo}/${roundTotal} 轮 · 记住这 8 张`
-          : `第 ${roundNo}/${roundTotal} 轮 · 配对 ${state.nightRoundMatches}/2 次进入下一轮`
+          : `第 ${roundNo}/${roundTotal} 轮 · 配对 ${state.nightRoundMatches}/2 次进入下一轮${state.nightStreak > 0 ? ` · 连段 ×${state.nightStreak}` : ""}`
         : previewActive()
           ? "记忆时间 · 先记住这些图案"
           : state.peekActive
@@ -1824,7 +1999,17 @@
             : pulseActive()
               ? "光爆全亮中 · 趁现在连消"
               : "凭记忆点一张 · 忘了就换束";
-    dom.runPerks.hidden = !night && !state.perks.length && !meta.equipped.length;
+    dom.runPerks.hidden = !night && !state.perks.length && !state.runCards.length && !meta.equipped.length;
+    const recipeHtml = state.runCards
+      .map((id) => {
+        const recipe = RECIPES.find((item) => item.id === id);
+        if (!recipe) return "";
+        const grown = state.runGains[id] || 0;
+        const shown = recipe.grow ? ` +${Math.round(recipe.value + grown)}` : "";
+        const grownTip = grown ? `${recipe.desc}（已经长到 +${Math.round(recipe.value + grown)}）` : recipe.desc;
+        return `<span class="run-perk is-recipe" title="${grownTip}">${recipe.symbol} ${recipe.name}${shown}</span>`;
+      })
+      .join("");
     const perkHtml = state.perks.length
       ? state.perks.map((id) => { const perk = PERKS.find((item) => item.id === id); return `<span class="run-perk" title="${perk.description}">${perk.symbol} ${perk.name}</span>`; }).join("")
       : `<span class="perk-progress">${state.matches < 6 ? `再消 ${6 - state.matches} 组，选择第一张增效卡` : `再消 ${Math.max(0, state.nextUpgrade - state.matches)} 组，获得新增效卡`}</span>`;
@@ -1832,7 +2017,7 @@
       const relic = RELICS.find((item) => item.id === id);
       return relic ? `<span class="relic-chip" title="${relic.desc}"><img src="icons/${relic.file}.png" alt="">${relic.name}</span>` : "";
     }).join("");
-    dom.runPerks.innerHTML = perkHtml + relicHtml;
+    dom.runPerks.innerHTML = recipeHtml + perkHtml + relicHtml;
     const sub = dom.bootScreen.querySelector(".boot-sub");
     const tag = dom.bootScreen.querySelector(".boot-tag");
     if (sub) {
@@ -1840,14 +2025,18 @@
         ? "在黑暗里，收集发光的味道"
         : state.mode === "easy"
           ? "慢慢来，这一塔不会为难你"
-          : "60 种美食 · 10 层叠叠三消";
+          : state.mode === "timed"
+            ? "九十秒，看看你能拆多快"
+            : "60 种美食 · 10 层叠叠三消";
     }
     if (tag) {
       tag.textContent = night
         ? "鼠标探照 / 三消充能 / 局内三选一"
         : state.mode === "easy"
           ? "120 张牌 / 9 格收集盘 / 12 张可点"
-          : "点掉上层 / 三个同款 / 七格收集盘";
+          : state.mode === "timed"
+            ? "90 秒 / 12 张可点 / 一把分数"
+            : "点掉上层 / 三个同款 / 七格收集盘";
     }
   }
 
@@ -2079,18 +2268,30 @@
     state.peekActive = true;
     state.peekSeen = true;
     state.litIds = new Set(state.nightRoundIds);
+    state.nightRoundMisses = 0;
     refreshLighting();
     updateNightUI();
+    // 越往后亮的时间越短，逼玩家提速
+    const flashMs = ms(Math.max(1100, 2400 - index * 110));
     state.nightRoundTimer = window.setTimeout(() => {
       state.peekActive = false;
       state.litIds.clear();
       refreshLighting();
       updateNightUI();
-    }, ms(2400));
+    }, flashMs);
   }
 
   function advanceNightRound() {
     if (state.mode !== "night") return;
+    // 整轮没点错：连段 +1，给分给金币
+    if (state.nightRoundMisses === 0) {
+      state.nightStreak += 1;
+      const bonus = 80 * state.nightStreak;
+      addScore(bonus, null, null);
+      meta.coins += 1;
+      saveMeta();
+      showToast(`完美一轮 ×${state.nightStreak} · +${bonus} 分`, 1700);
+    }
     const ids = new Set(state.nightRoundIds);
     for (const id of ids) {
       const tile = byId(id);
@@ -2172,6 +2373,7 @@
     const elapsed = performance.now() - state.clockPausedAt;
     if (state.comboExpiresAt > state.clockPausedAt) state.comboExpiresAt += elapsed;
     state.levelStartTime += elapsed;
+    if (state.mode === "timed" && state.timeDeadline) state.timeDeadline += elapsed;
     if (state.pausedPulse > 0) {
       state.pulseUntil = performance.now() + state.pausedPulse;
       schedulePulseEnd(state.pausedPulse);
@@ -2181,11 +2383,67 @@
     if (state.combo >= 2) scheduleComboHide();
   }
 
+  /* 限时冲刺模式：90 秒倒计时 */
+  function stopTimedClock() {
+    if (state.timedTimer) window.clearInterval(state.timedTimer);
+    state.timedTimer = 0;
+  }
+
+  function timedRemaining() {
+    if (!state.timeDeadline) return state.timeLimit || 0;
+    return Math.max(0, state.timeDeadline - performance.now());
+  }
+
+  function startTimedClock() {
+    stopTimedClock();
+    if (state.mode !== "timed") return;
+    if (!state.timeLimit) state.timeLimit = 90000;
+    state.timeDeadline = performance.now() + state.timeLimit;
+    state.timedTimer = window.setInterval(() => {
+      if (state.mode !== "timed" || state.phase !== "playing" || state.clockPausedAt) return;
+      if (timedRemaining() <= 0) {
+        stopTimedClock();
+        timeUp();
+        return;
+      }
+      updateHUD();
+    }, 200);
+  }
+
+  function timeUp() {
+    if (state.phase !== "playing") return;
+    stopTimedClock();
+    state.phase = "timeout";
+    state.busy = true;
+    updateBest();
+    audio.fail();
+    updateHUD();
+    showResult("timeout");
+  }
+
   function offerUpgrade() {
     pausePlayClock();
     state.phase = "upgrade";
     state.busy = true;
-    state.pendingPerks = shuffle(PERKS.filter((perk) => perk.can() && (state.mode === "night" || !["wide", "battery", "afterglow"].includes(perk.id)))).slice(0, 3);
+    const kicker = dom.upgradeOverlay.querySelector(".upgrade-kicker");
+    const title = dom.upgradeOverlay.querySelector(".upgrade-title");
+    const copy = dom.upgradeOverlay.querySelector(".upgrade-copy");
+    if (kicker) kicker.textContent = "PICK ONE / 三选一";
+    if (title) title.textContent = "挑一张增效卡";
+    if (copy) copy.textContent = "本关持续生效 · 选择时暂停连击计时";
+    const seen = new Set();
+    const candidates = [];
+    const addPerk = (id) => {
+      if (seen.has(id)) return;
+      const perk = PERKS.find((item) => item.id === id);
+      if (!perk || !perk.can()) return;
+      seen.add(id);
+      candidates.push(perk);
+    };
+    (PERK_POOL[state.mode] || PERK_POOL.classic).forEach(addPerk);
+    // 保底：可叠加的分数/连击卡，保证永远能凑出 3 个选项
+    ["score", "combo", "rewind"].forEach(addPerk);
+    state.pendingPerks = shuffle(candidates).slice(0, 3);
     dom.upgradeOptions.innerHTML = state.pendingPerks.map((perk) => `<button type="button" class="upgrade-card" data-perk="${perk.id}"><span class="perk-symbol">${perk.symbol}</span><strong class="perk-name">${perk.name}</strong><span class="perk-description">${perk.description}</span><span class="perk-select">选择这颗 <i>↗</i></span></button>`).join("");
     dom.upgradeOptions.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => chooseUpgrade(button.dataset.perk)));
     dom.upgradeOverlay.hidden = false;
@@ -2320,11 +2578,29 @@
     clearHoverGhosts();
     state.clockPausedAt = 0;
     state.pausedPulse = 0;
-    state.traySize = CFG.traySize + meta.upgrades.tray + (state.mode === "easy" ? 2 : 0);
+    state.traySize = CFG.traySize + meta.upgrades.tray + (state.mode === "easy" ? 2 : state.mode === "timed" ? 1 : 0);
     state.mods = { lights: 0, battery: 0, pulse: 0, combo: 0, score: 0, echo: 0, lens: 0 };
     state.perks = [];
     state.pendingPerks = [];
     state.matches = 0;
+    state.ruleCap = 0;
+    state.ruleGoal = 1;
+    state.ruleLayers = 0;
+    state.rules = pickLevelRules(level);
+    state.level = level;
+    state.goal = state.mode === "timed" ? 0 : Math.round(700 * Math.pow(1.3, level - 1) * state.ruleGoal * (state.nodeGoalMult || 1));
+    state.bossMax = state.goal;
+    state.bossHp = state.goal;
+    state.selfMax = 100;
+    state.selfHp = 100;
+    state.attackCount = 0;
+    state.bossAtk = 10 + Math.round(level * 2.2);
+    state.bossName = [ "饿肚子的小行星", "贪吃的小行星", "结壳的小行星", "长树的小行星" ][Math.min(3, Math.floor((level - 1) / 2))];
+    state.nightStreak = 0;
+    state.nightRoundMisses = 0;
+    state.spotCharge = 0;
+    state.spotRevealUntil = 0;
+    if (dom.spotlightVeil) dom.spotlightVeil.style.opacity = "1";
     state.nextUpgrade = 6;
     state.charge = 0;
     state.pulseUntil = 0;
@@ -2347,11 +2623,19 @@
     state.tiles = [];
     state.tileMap.clear();
     state.undoStack = [];
-    state.undos = 3 + meta.upgrades.undo + (state.mode === "easy" ? 1 : 0);
+    state.undos = 3 + meta.upgrades.undo + (state.mode === "easy" ? 1 : state.mode === "timed" ? -1 : 0);
     state.shuffles = 1 + (state.mode === "easy" ? 1 : 0);
+    state.undos += state.bonusUndo || 0;
+    state.shuffles += state.bonusShuffle || 0;
+    state.bonusUndo = 0;
+    state.bonusShuffle = 0;
+    state.rules.forEach((rule) => rule.apply());
+    state.timeLimit = state.mode === "timed" ? 90000 : 0;
+    state.timeDeadline = 0;
+    stopTimedClock();
     state.revived = false;
     state.peekCharges = 0;
-    state.spotlightRadius = 150 + meta.upgrades.lens * 12 + state.mods.lens * 28;
+    state.spotlightRadius = spotlightBaseRadius();
     state.spotlightX = -999;
     state.spotlightY = -999;
     state.spotlightInside = false;
@@ -2429,6 +2713,9 @@
         if (state.phase !== "playing") return;
         state.busy = false;
         updateHUD();
+        if (state.rules.length) {
+          showToast(`本关规则 · ${state.rules.map((rule) => `${rule.name}（${rule.desc}）`).join(" + ")}`, 2600);
+        }
         if (state.mode === "night" && state.gameplayStarted && state.nightRounds.length && !state.nightRoundIds.length) {
           startNightRound(0);
         }
@@ -2470,10 +2757,9 @@
       }
     }
     // Classic is a deliberate bottleneck: never more than 8 pickable cards.
-    // Lower exposed cards are kept blocked until a higher card is removed.
-    // Easy mode widens the window to 12 so there is always something to clear.
-    if (state.mode === "classic" || state.mode === "easy") {
-      const pickableCap = state.mode === "easy" ? 12 : 10;
+    // Easy/timed widen the window so there is always something to clear.
+    if (state.mode === "classic" || state.mode === "easy" || state.mode === "timed") {
+      const pickableCap = (state.mode === "classic" ? 8 : 12) + (state.ruleCap || 0);
       const freeNow = board.filter((tile) => !tile.blocked);
       if (freeNow.length > pickableCap) {
         freeNow.sort((a, b) => b.layer - a.layer || b.rank - a.rank);
@@ -2618,8 +2904,22 @@
     if (dom.board) dom.board.classList.remove("is-spotlight-on");
   }
 
+  /* 探照模式：连点 4 张充能一次「全亮扫描」 */
+  function applySpotReveal() {
+    if (!dom.spotlightVeil) return;
+    state.spotRevealUntil = performance.now() + 2000;
+    dom.spotlightVeil.style.opacity = "0";
+    showToast("扫描充能 · 全亮 2 秒", 1500);
+    audio.levelUp();
+    window.setTimeout(() => {
+      state.spotRevealUntil = 0;
+      if (dom.spotlightVeil) dom.spotlightVeil.style.opacity = "1";
+    }, 2000);
+  }
+
   function updateSpotlight(event) {
     if (state.mode !== "spotlight" || !dom.board || !event) return;
+    if (state.spotRevealUntil > performance.now()) return;
     const rect = dom.board.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const scale = rect.width / CFG.boardW;
@@ -2644,6 +2944,7 @@
 
   function spotlightAllows(tile) {
     if (state.mode !== "spotlight") return true;
+    if (state.spotRevealUntil > performance.now()) return true;
     if (!state.spotlightInside) return false;
     const dx = tile.x + CFG.tile / 2 - state.spotlightX;
     const dy = tile.y + CFG.tile / 2 - state.spotlightY;
@@ -2935,6 +3236,16 @@
     if (dom.drawRelicBtn) {
       dom.drawRelicBtn.disabled = meta.stardust < 90 || meta.owned.length >= RELICS.length;
       dom.drawRelicBtn.textContent = meta.owned.length >= RELICS.length ? "已集齐" : "抽取遗物　✦ 90";
+    }
+    const canSupply = state.phase === "playing";
+    dom.supplyBtns?.forEach((btn) => {
+      const price = SUPPLY_PRICE[btn.dataset.supply] || 0;
+      btn.disabled = !canSupply || meta.coins < price;
+    });
+    if (dom.supplyTip) {
+      dom.supplyTip.textContent = canSupply
+        ? `金币 ${meta.coins} · 买了立刻生效`
+        : "对局中打开星球酒馆才能补给";
     }
 
     if (dom.relicShelf) {
@@ -3234,6 +3545,33 @@
     audio.ui();
   }
 
+  const SUPPLY_PRICE = { undo: 40, shuffle: 60, peek: 80 };
+
+  function buySupply(kind) {
+    const price = SUPPLY_PRICE[kind];
+    if (!price) return;
+    if (state.phase !== "playing") {
+      showToast("补给要在一局里买", 1600);
+      return;
+    }
+    if (meta.coins < price) {
+      showToast(`金币还差 ${price - meta.coins}`, 1600);
+      return;
+    }
+    meta.coins -= price;
+    if (kind === "undo") state.undos += 1;
+    else if (kind === "shuffle") state.shuffles += 1;
+    else if (kind === "peek") {
+      state.peekCharges += 1;
+      updatePeekUI();
+    }
+    saveMeta();
+    updateHUD();
+    renderPlanetPanel();
+    audio.ui();
+    showToast(`${kind === "undo" ? "撤回" : kind === "shuffle" ? "洗牌" : "透视"} +1`, 1500);
+  }
+
   function drawRelic() {
     if (meta.stardust < 90) return;
     const unowned = RELICS.filter((relic) => !meta.owned.includes(relic.id));
@@ -3285,6 +3623,19 @@
     dom.planetPanel.style.setProperty("--planet-py", `${clamp(ny, -1, 1) * 6}px`);
   }
 
+  /* 敌方回合：每 3 次三消，它咬一口 */
+  async function bossTurn() {
+    const dmg = state.bossAtk;
+    state.selfHp = Math.max(0, state.selfHp - dmg);
+    updateHUD();
+    shake(10);
+    flashBoard();
+    floatScore(`-${dmg}`, CFG.boardW / 2, 60, "#ff8d7a");
+    showToast(`${state.bossName} 咬了一口 · -${dmg}`, 1500);
+    audio.fail();
+    await wait(420);
+  }
+
   function updateHUD() {
     if (!dom.score) return;
     setNumber(dom.score, Math.round(state.score));
@@ -3294,17 +3645,46 @@
     if (dom.topCount) dom.topCount.textContent = String(topLayerCount());
     if (dom.boardModeLabel) {
       dom.boardModeLabel.textContent =
-        state.mode === "night" ? "夜航" : state.mode === "spotlight" ? "探照" : state.mode === "easy" ? "简单" : "经典";
+        state.mode === "night" ? "夜航" : state.mode === "spotlight" ? "探照" : state.mode === "easy" ? "简单" : state.mode === "timed" ? "限时" : "经典";
+    }
+    if (dom.goalRow) {
+      const max = state.bossMax || 0;
+      dom.goalRow.hidden = !max;
+      if (max) {
+        if (dom.goalLabel) dom.goalLabel.textContent = state.bossName || "BOSS";
+        const pct = Math.max(0, Math.min(1, state.bossHp / max));
+        if (dom.goalFill) dom.goalFill.style.width = `${(pct * 100).toFixed(1)}%`;
+        if (dom.goalValue) dom.goalValue.textContent = `${Math.ceil(state.bossHp)} / ${max}`;
+        if (dom.selfHp) dom.selfHp.textContent = `我方 ${Math.ceil(state.selfHp)}`;
+        dom.goalRow.classList.toggle("is-clear", pct <= 0.001);
+        dom.goalRow.classList.toggle("is-short", pct > 0.66);
+      }
+    }
+    if (dom.ruleRow) {
+      const rules = state.rules || [];
+      dom.ruleRow.hidden = !rules.length;
+      if (rules.length) {
+        dom.ruleRow.innerHTML = rules.map((rule) => `<span class="rule-chip"><b>${rule.name}</b><small>${rule.desc}</small></span>`).join("");
+      }
     }
     if (dom.boardTip) {
-      dom.boardTip.textContent =
-        state.mode === "night"
-          ? "每轮 8 张 · 两次三消翻轮"
-          : state.mode === "spotlight"
-            ? "鼠标照到哪里，哪里才出现"
-            : state.mode === "easy"
-              ? `${state.levelTileCount} 张 · ${state.layerTotal || 6} 层 · 好消除`
-              : `${state.levelTileCount} 张 · 三个同款`;
+      if (state.mode === "timed" && state.phase === "playing") {
+        const left = Math.max(0, Math.ceil(timedRemaining() / 1000));
+        const mm = String(Math.floor(left / 60)).padStart(2, "0");
+        const ss = String(left % 60).padStart(2, "0");
+        dom.boardTip.textContent = `倒计时 ${mm}:${ss} · 尽量多消`;
+      } else {
+        dom.boardTip.textContent =
+          state.mode === "night"
+            ? "每轮 8 张 · 两次三消翻轮"
+            : state.mode === "spotlight"
+              ? `鼠标照到哪里，哪里才出现 · 扫描 ${state.spotCharge}/4`
+              : state.mode === "easy"
+                ? `${state.levelTileCount} 张 · ${state.layerTotal || 6} 层 · 好消除`
+                : state.mode === "timed"
+                  ? "90 秒 · 能消多少算多少"
+                  : `${state.levelTileCount} 张 · 三个同款`;
+      }
     }
 
     const canUseTools = state.phase === "playing" && !state.busy && (!dom.galleryOverlay || dom.galleryOverlay.hidden);
@@ -3534,10 +3914,26 @@
     if (!spotlightAllows(tile)) return;
     if (state.mode === "night" && !pulseActive()) {
       if (previewActive() || state.peekActive) return;
-      if (state.nightRoundIds.length && !nightRound) return;
+      if (state.nightRoundIds.length && !nightRound) {
+        state.nightRoundMisses += 1;
+        if (state.nightStreak > 0) {
+          state.nightStreak = 0;
+          showToast("手滑了 · 连段清零", 1400);
+        }
+        shake(3);
+        return;
+      }
       if (!state.peekSeen) {
         startPeek(1300);
         return;
+      }
+    }
+
+    if (state.mode === "spotlight") {
+      state.spotCharge += 1;
+      if (state.spotCharge >= 4) {
+        state.spotCharge = 0;
+        applySpotReveal();
       }
     }
 
@@ -3845,8 +4241,9 @@
     const combo = within ? state.combo + 1 : 1;
     const matchedTiles = ids.map((id) => byId(id)).filter(Boolean);
     const relic = relicScore(matchedTiles, combo);
+    const recipe = recipeScore(matchedTiles, combo);
     const baseGain = 120 * Math.min(5, combo) * (1 + (state.level - 1) * 0.015) * (1 + state.mods.score);
-    const gain = Math.round((baseGain + relic.flat) * relic.mult * planetScoreMult());
+    const gain = Math.round((baseGain + relic.flat + recipe.flat) * relic.mult * recipe.mult * planetScoreMult());
 
     els.forEach((el) => el.classList.add("is-matching"));
     const targetRect = els[Math.floor(els.length / 2)].getBoundingClientRect();
@@ -3915,12 +4312,17 @@
     state.maxCombo = Math.max(state.maxCombo, combo);
     state.comboExpiresAt = performance.now() + 5200 + state.mods.combo * 4000;
     state.matches += 1;
-    meta.coins += 1;
+    meta.coins += 1 + recipe.coins;
     saveMeta();
     state.charge = Math.min(chargeTarget(), state.charge + 1);
     addScore(gain, centers[1][0], centers[1][1] - 12, "#fff2b5");
+    state.bossHp = Math.max(0, state.bossHp - gain);
+    state.attackCount += 1;
     floatScore("◎ +1", centers[1][0] + 36, centers[1][1] - 30, "#fff2b5");
     showCombo(combo);
+    if (recipe.flat || recipe.mult > 1.001) {
+      floatScore(`配方 +${recipe.flat}${recipe.mult > 1.001 ? ` ×${recipe.mult.toFixed(2)}` : ""}`, centers[1][0] + 8, centers[1][1] - 58, "#b9b3a2");
+    }
 
     updateHUD();
     await wait(45);
@@ -3935,6 +4337,19 @@
       }
     }
 
+    if (state.bossHp <= 0) {
+      state.winByGoal = true;
+      await finishLevel();
+      return;
+    }
+    if (state.attackCount >= 3) {
+      state.attackCount = 0;
+      await bossTurn();
+      if (state.selfHp <= 0) {
+        await gameOver();
+        return;
+      }
+    }
     if (boardCount() === 0) {
       await finishLevel();
       return;
@@ -3973,6 +4388,9 @@
     if (state.phase === "win" || state.phase === "resolving") return;
     state.phase = "resolving";
     state.busy = true;
+    state.resultByGoal = state.winByGoal === true;
+    state.winByGoal = false;
+    stopTimedClock();
     updateHUD();
 
     const leftovers = state.tray.slice();
@@ -4040,6 +4458,8 @@
     state.levelScore = Math.max(0, Math.round(state.score - state.levelStartScore));
     state.levelYield = Math.max(1, Math.floor(state.levelScore / 55) + meta.stage * 2);
     meta.stardust += state.levelYield;
+    meta.coins += 10 + Math.min(24, state.level * 2);
+    saveMeta();
     const storyIndex = meta.clears || 0;
     meta.clears = storyIndex + 1;
     saveMeta();
@@ -4062,6 +4482,7 @@
     if (state.phase !== "playing") return;
     state.phase = "over";
     state.busy = true;
+    stopTimedClock();
     dom.trayShell.classList.add("is-danger");
     audio.fail();
     shake(8);
@@ -4078,17 +4499,20 @@
   function showResult(mode) {
     state.resultMode = mode;
     const win = mode === "win";
+    const timeout = mode === "timeout";
     const levelScore = Math.max(0, Math.round(state.score - state.levelStartScore));
     const time = Math.max(1, Math.round((performance.now() - state.levelStartTime) / 1000));
     const minutes = String(Math.floor(time / 60)).padStart(2, "0");
     const seconds = String(time % 60).padStart(2, "0");
 
     dom.resultMascot.classList.toggle("is-sad", !win);
-    dom.resultKicker.textContent = win ? "LEVEL CLEAR" : "TRAY FULL";
-    dom.resultTitle.textContent = win ? "整塔清空！" : "收集盘塞满啦";
+    dom.resultKicker.textContent = win ? "ENEMY DOWN" : timeout ? "TIME UP" : "RUN OVER";
+    dom.resultTitle.textContent = win ? "击杀！" : timeout ? "时间到" : state.selfHp <= 0 ? "被打倒" : "收集盘塞满啦";
     dom.resultSub.textContent = win
-      ? `第 ${state.level} 关完成，用时 ${minutes}:${seconds}。${state.maxCombo >= 2 ? `最高连击 ×${state.maxCombo}，` : ""}行星又亮了一点。`
-      : `第 ${state.level} 关，${state.traySize} 格被塞满，还差一点点。小行星还在等下一顿。`;
+      ? `第 ${state.runDepth} 站，${state.bossName} 被吃掉了。`
+      : timeout
+        ? `90 秒到，还剩 ${boardCount()} 张牌。这一局拿了 ${levelScore.toLocaleString("zh-CN")} 分。`
+        : `这一局走到第 ${state.runDepth} 站，${state.selfHp <= 0 ? "被它咬倒了" : `${state.traySize} 格被塞满`}。`;
     dom.resultScore.textContent = levelScore.toLocaleString("zh-CN");
     dom.resultBest.textContent = Math.max(state.best, Math.round(state.score)).toLocaleString("zh-CN");
     dom.resultCombo.textContent = `×${state.maxCombo || 0}`;
@@ -4096,16 +4520,16 @@
       if (win) {
         dom.resultLore.hidden = true;
       } else {
-        const line = FAIL_LORE[state.level % FAIL_LORE.length];
+        const line = timeout ? "时间到了……下次跑快一点。" : FAIL_LORE[state.level % FAIL_LORE.length];
         dom.resultLore.innerHTML = `<span class="result-lore-who">小行星</span><span class="result-lore-line">「${line}」</span>`;
         dom.resultLore.hidden = false;
       }
     }
-    dom.resultPrimary.innerHTML = win ? "继续叠塔 <i>→</i>" : "再试一次 <i>→</i>";
+    dom.resultPrimary.innerHTML = win ? "继续 <i>→</i>" : "再来一局 <i>→</i>";
     dom.resultSecondary.textContent = "回主菜单";
 
     if (dom.resultRevive) {
-      const canRevive = !win && !state.revived;
+      const canRevive = !win && !timeout && !state.revived;
       dom.resultRevive.hidden = !canRevive;
       dom.resultRevive.disabled = meta.stardust < REVIVE_COST;
       dom.resultRevive.innerHTML = meta.stardust >= REVIVE_COST
@@ -4138,12 +4562,196 @@
     if (state.resultMode !== "win") return;
     hideResult();
     audio.ui();
-    state.busy = true;
-    buildLevel(state.level + 1);
+    if (state.runDepth >= RUN_LENGTH) {
+      runComplete();
+      return;
+    }
+    showMap();
+  }
+
+  /* ---------- 一局：选路地图 ---------- */
+  function ensureChoiceOverlay() {
+    if (dom.choiceOverlay) return;
+    const overlay = document.createElement("div");
+    overlay.className = "upgrade-overlay overlay";
+    overlay.id = "choiceOverlay";
+    overlay.hidden = true;
+    overlay.innerHTML = `<section class="upgrade-panel"><p class="upgrade-kicker"></p><h2 class="upgrade-title"></h2><p class="upgrade-copy"></p><div class="upgrade-options"></div></section>`;
+    document.body.appendChild(overlay);
+    dom.choiceOverlay = overlay;
+  }
+
+  function showChoice(kicker, title, copy, options) {
+    ensureChoiceOverlay();
+    const overlay = dom.choiceOverlay;
+    overlay.querySelector(".upgrade-kicker").textContent = kicker;
+    overlay.querySelector(".upgrade-title").textContent = title;
+    overlay.querySelector(".upgrade-copy").textContent = copy;
+    const box = overlay.querySelector(".upgrade-options");
+    box.innerHTML = options
+      .map((opt, index) => `<button type="button" class="upgrade-card choice-card" data-choice="${index}"><span class="perk-symbol">${opt.icon || "▸"}</span><strong class="perk-name">${opt.label}</strong><span class="perk-description">${opt.desc}</span></button>`)
+      .join("");
+    box.querySelectorAll("button").forEach((button) => {
+      button.addEventListener("click", () => {
+        const opt = options[Number(button.dataset.choice)];
+        overlay.hidden = true;
+        if (opt && opt.onPick) opt.onPick();
+      });
+    });
+    overlay.hidden = false;
+    audio.levelUp();
+  }
+
+  function runChoices(depth) {
+    if (depth >= RUN_LENGTH) return ["boss"];
+    const bag = ["fight", "fight"];
+    if (depth >= 2) bag.push("elite", "shop", "event");
+    const picked = new Set(["fight"]);
+    const target = randInt(2, 3);
+    for (const type of shuffle(bag)) {
+      if (picked.size >= target) break;
+      picked.add(type);
+    }
+    return shuffle([...picked]);
+  }
+
+  function showMap() {
+    const depth = state.runDepth + 1;
+    const types = runChoices(depth);
+    const options = types.map((type) => {
+      const info = NODE_INFO[type];
+      return { icon: info.icon, label: info.name, desc: `${info.desc}　· 第 ${depth} 站`, onPick: () => enterNode(type) };
+    });
+    showChoice("ROUTE / 选路", `第 ${depth} 站，走哪条`, `一局 ${RUN_LENGTH} 站 · 第 ${RUN_LENGTH} 站是 BOSS`, options);
+  }
+
+  function enterNode(type) {
+    state.runDepth += 1;
+    state.nodeType = type;
+    state.nodeGoalMult = (NODE_INFO[type] && NODE_INFO[type].goal) || 1;
+    if (type === "shop") {
+      offerRecipe(() => showMap());
+      return;
+    }
+    if (type === "event") {
+      showEvent();
+      return;
+    }
+    buildLevel(state.runDepth);
+  }
+
+  const EVENT_POOL = [
+    { icon: "✦", label: "白捡一张配方", desc: "随机获得一张配方卡。", onPick: () => { const pool = RECIPES.filter((recipe) => !state.runCards.includes(recipe.id)); if (pool.length) { state.runCards.push(shuffle(pool)[0].id); updateNightUI(); showToast("白捡一张配方", 1600); } showMap(); } },
+    { icon: "◎", label: "卖一点目标", desc: "立刻 +80 金币，但下一站目标 +20%。", onPick: () => { meta.coins += 80; state.nodeGoalMult *= 1.2; saveMeta(); updateHUD(); showMap(); } },
+    { icon: "◇", label: "小行星的馈赠", desc: "立刻 +40 星尘。", onPick: () => { meta.stardust += 40; saveMeta(); updateHUD(); showMap(); } },
+    { icon: "↶", label: "补给包", desc: "下一站多 1 次撤回和 1 次洗牌。", onPick: () => { state.bonusUndo = (state.bonusUndo || 0) + 1; state.bonusShuffle = (state.bonusShuffle || 0) + 1; showMap(); } },
+    { icon: "♨", label: "加辣", desc: "下一站目标 -15%，但金币 -40。", onPick: () => { meta.coins = Math.max(0, meta.coins - 40); state.nodeGoalMult *= 0.85; saveMeta(); updateHUD(); showMap(); } }
+  ];
+
+  function showEvent() {
+    const picks = shuffle(EVENT_POOL).slice(0, 3);
+    showChoice("EVENT / 事件", "路上遇到点事", "三选一，选完继续赶路", picks);
+  }
+
+  function runComplete() {
+    state.runWon = true;
+    showChoice("RUN CLEAR / 通关", "这一局通关了", `8 站走完 · 星尘 ${Math.round(meta.stardust)} · 金币 ${meta.coins}`, [
+      { icon: "⌂", label: "回主菜单", desc: "结算入库，再来一局", onPick: () => goHome() }
+    ]);
+  }
+
+  /* 清关后的配方商店：金币买卡、换一批、跳过回血 */
+  const RECIPE_REROLL_COST = 30;
+  const RECIPE_SKIP_BONUS = 30;
+
+  function recipePrice(recipe) {
+    if (recipe.kind === "mult") return 80;
+    if (recipe.kind === "synergy") return 65;
+    if (recipe.kind === "coin") return 40;
+    return 55;
+  }
+
+  function offerRecipe(onDone) {
+    const pool = RECIPES.filter((recipe) => !state.runCards.includes(recipe.id));
+    if (!pool.length) {
+      onDone();
+      return;
+    }
+    state.recipeNext = onDone;
+    state.recipePool = pool;
+    renderRecipePicks();
+  }
+
+  function renderRecipePicks() {
+    const kicker = dom.upgradeOverlay.querySelector(".upgrade-kicker");
+    const title = dom.upgradeOverlay.querySelector(".upgrade-title");
+    const copy = dom.upgradeOverlay.querySelector(".upgrade-copy");
+    if (kicker) kicker.textContent = "SHOP / 补给站";
+    if (title) title.textContent = "买一张配方卡";
+    if (copy) copy.textContent = `已带 ${state.runCards.length} / ${RECIPE_MAX} · 金币 ◎${meta.coins}`;
+    const picks = shuffle(state.recipePool || []).slice(0, 3);
+    const cardsHtml = picks
+      .map((recipe) => {
+        const price = recipePrice(recipe);
+        const affordable = meta.coins >= price;
+        return `<button type="button" class="upgrade-card" data-recipe="${recipe.id}" ${affordable ? "" : "disabled"}><span class="perk-symbol">${recipe.symbol}</span><strong class="perk-name">${recipe.name}<small>${recipe.tag}系</small></strong><span class="perk-description">${recipe.desc}</span><span class="perk-select">◎ ${price} <i>↗</i></span></button>`;
+      })
+      .join("");
+    const footer = `<button type="button" class="recipe-reroll" data-reroll="1" ${meta.coins < RECIPE_REROLL_COST ? "disabled" : ""}>换一批　◎${RECIPE_REROLL_COST}</button><button type="button" class="recipe-skip" data-skip="1">跳过　+${RECIPE_SKIP_BONUS} 金币</button>`;
+    dom.upgradeOptions.innerHTML = cardsHtml + footer;
+    dom.upgradeOptions.querySelectorAll("button[data-recipe]").forEach((button) => button.addEventListener("click", () => chooseRecipe(button.dataset.recipe)));
+    dom.upgradeOptions.querySelector("button[data-reroll]")?.addEventListener("click", () => {
+      if (meta.coins < RECIPE_REROLL_COST) return;
+      meta.coins -= RECIPE_REROLL_COST;
+      saveMeta();
+      updateHUD();
+      audio.ui();
+      renderRecipePicks();
+    });
+    dom.upgradeOptions.querySelector("button[data-skip]")?.addEventListener("click", () => {
+      meta.coins += RECIPE_SKIP_BONUS;
+      saveMeta();
+      updateHUD();
+      audio.ui();
+      closeRecipeShop();
+    });
+    dom.upgradeOverlay.hidden = false;
+    audio.levelUp();
+  }
+
+  function closeRecipeShop() {
+    dom.upgradeOverlay.hidden = true;
+    const next = state.recipeNext;
+    state.recipeNext = null;
+    if (next) next();
+  }
+
+  function chooseRecipe(id) {
+    if (!state.recipeNext) return;
+    const recipe = RECIPES.find((item) => item.id === id);
+    if (!recipe) return;
+    const price = recipePrice(recipe);
+    if (meta.coins < price) return;
+    meta.coins -= price;
+    state.runCards.push(id);
+    saveMeta();
+    updateNightUI();
+    showToast(`买到 · ${recipe.name}`, 1600);
+    audio.ui();
+    closeRecipeShop();
+  }
+
+  function restartRun() {
+    hideResult();
+    audio.ui();
+    goHome();
+    window.setTimeout(() => {
+      if (!state.started) startGame();
+    }, 80);
   }
 
   function retryLevel() {
-    if (state.resultMode !== "lose") return;
+    if (state.resultMode !== "lose" && state.resultMode !== "timeout") return;
     hideResult();
     audio.ui();
     state.score = state.levelStartScore;
@@ -4202,6 +4810,10 @@
 
   function goHome() {
     hideResult();
+    stopTimedClock();
+    state.runCards = [];
+    state.runGains = {};
+    state.recipeNext = null;
     dom.galleryOverlay.hidden = true;
     clearTimeout(state.introTimer);
     state.introTyping = false;
@@ -4446,6 +5058,15 @@
     if (state.started) return;
     state.started = true;
     state.hasStartedOnce = true;
+    state.runCards = [];
+    state.runGains = {};
+    state.recipeNext = null;
+    state.runDepth = 1;
+    state.nodeType = "fight";
+    state.nodeGoalMult = 1;
+    state.runWon = false;
+    state.bonusUndo = 0;
+    state.bonusShuffle = 0;
     if (state.soundOn) audio.unlock();
     audio.ui();
 
@@ -4506,6 +5127,8 @@
         }
       }, 420);
     }
+
+    if (state.mode === "timed" && state.phase === "playing") startTimedClock();
   }
 
   let storyLines = INTRO_LINES.slice();
@@ -4828,6 +5451,11 @@
       state.cursor.active = false;
       startLightLoop();
     });
+    // 手机上探照模式没有鼠标：按下时先把光圈挪到手指位置，再判定这张牌。
+    dom.board.addEventListener("pointerdown", (event) => {
+      if (state.mode !== "spotlight") return;
+      updateSpotlight(event);
+    }, { passive: true });
     dom.board.addEventListener("focusin", (event) => {
       // Keyboard focus receives the same light as a pointer, with no blind pick.
       if (!event.target.matches(".tile:focus-visible")) return;
@@ -4843,6 +5471,9 @@
     });
     dom.planetBtn?.addEventListener("click", openPlanet);
     dom.bootPlanetBtn?.addEventListener("click", openPlanet);
+    dom.bootSpireBtn?.addEventListener("click", () => {
+      if (window.SpireMode) window.SpireMode.open();
+    });
     dom.resultPlanetBtn?.addEventListener("click", openPlanet);
     dom.planetClose?.addEventListener("click", closePlanet);
     dom.planetOverlay?.addEventListener("click", (event) => {
@@ -4864,6 +5495,7 @@
     dom.saveDownload?.addEventListener("click", downloadSave);
     dom.saveReset?.addEventListener("click", resetSave);
     dom.shopCards?.forEach((card) => card.addEventListener("click", () => buyUpgrade(card.dataset.upgrade)));
+    dom.supplyBtns?.forEach((btn) => btn.addEventListener("click", () => buySupply(btn.dataset.supply)));
     dom.relicShelf?.addEventListener("click", (event) => {
       const card = event.target.closest("[data-relic]");
       if (card) toggleRelic(card.dataset.relic);
@@ -4896,7 +5528,7 @@
     if (dom.resultPrimary) {
       dom.resultPrimary.addEventListener("click", () => {
         if (state.resultMode === "win") nextLevel();
-        else retryLevel();
+        else restartRun();
       });
     }
     dom.resultRevive?.addEventListener("click", revive);
@@ -5042,4 +5674,8 @@
 
   init();
 })();
+
+
+
+
 
